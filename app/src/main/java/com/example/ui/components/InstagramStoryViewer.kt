@@ -1,7 +1,5 @@
 package com.example.ui.components
 
-import android.net.Uri
-import android.widget.VideoView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
@@ -246,22 +244,27 @@ fun SocialStoryViewerDialog(
             when {
                 story.hasVideo -> {
                     val activeVideoUrl = story.videoUrl.ifBlank { story.imageUrl }
-                    if (story.imageUrl.isNotBlank() && story.imageUrl != activeVideoUrl) {
-                        AsyncImage(
-                            model = story.imageUrl,
-                            contentDescription = story.caption.ifBlank { story.authorUsername },
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    StoryVideoPlayerLayer(
+                    var hasRenderedFirstFrame by remember(story.id, activeVideoUrl) { mutableStateOf(false) }
+                    SocialVideoPlayer(
                         videoUrl = activeVideoUrl,
                         isMuted = isMuted,
                         isPaused = isTimerPaused,
+                        centerCrop = false,
+                        onFirstFrameRendered = { hasRenderedFirstFrame = true },
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("story_video_player")
                     )
+                    if (!hasRenderedFirstFrame && story.imageUrl.isNotBlank() && story.imageUrl != activeVideoUrl) {
+                        AsyncImage(
+                            model = story.imageUrl,
+                            contentDescription = story.caption.ifBlank { story.authorUsername },
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black)
+                        )
+                    }
                 }
 
                 story.imageUrl.isNotBlank() -> {
@@ -1063,73 +1066,6 @@ private fun FloatingEmojiPill(
                     color = Color.White
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun StoryVideoPlayerLayer(
-    videoUrl: String,
-    isMuted: Boolean,
-    isPaused: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val playableUri = com.example.data.media.rememberPlayableMediaUri(videoUrl) ?: return
-    androidx.compose.runtime.key(playableUri) {
-        val currentIsMuted by androidx.compose.runtime.rememberUpdatedState(isMuted)
-        val currentIsPaused by androidx.compose.runtime.rememberUpdatedState(isPaused)
-        var isPrepared by remember { mutableStateOf(false) }
-        var mediaPlayerRef by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
-        var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
-
-        DisposableEffect(playableUri) {
-            onDispose {
-                runCatching { videoViewRef?.stopPlayback() }
-                videoViewRef = null
-                mediaPlayerRef = null
-                isPrepared = false
-            }
-        }
-
-        if (playableUri.isNotBlank()) {
-            AndroidView(
-                factory = { ctx ->
-                    VideoView(ctx).apply {
-                        videoViewRef = this
-                        setOnPreparedListener { mp ->
-                            mediaPlayerRef = mp
-                            isPrepared = true
-                            mp.isLooping = true
-                            val vol = if (currentIsMuted) 0f else 1f
-                            runCatching { mp.setVolume(vol, vol) }
-                            if (!currentIsPaused) {
-                                runCatching { start() }
-                            }
-                        }
-                        setOnErrorListener { _, _, _ ->
-                            isPrepared = false
-                            true
-                        }
-                        runCatching { setVideoURI(Uri.parse(playableUri)) }
-                    }
-                },
-                update = { videoView ->
-                    if (!isPrepared) return@AndroidView
-                    mediaPlayerRef?.let { mp ->
-                        runCatching {
-                            val vol = if (currentIsMuted) 0f else 1f
-                            mp.setVolume(vol, vol)
-                        }
-                    }
-                    val playing = runCatching { videoView.isPlaying }.getOrDefault(false)
-                    if (currentIsPaused && playing) {
-                        runCatching { videoView.pause() }
-                    } else if (!currentIsPaused && !playing) {
-                        runCatching { videoView.start() }
-                    }
-                },
-                modifier = modifier
-            )
         }
     }
 }

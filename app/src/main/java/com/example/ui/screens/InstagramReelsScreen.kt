@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -177,6 +176,7 @@ fun InstagramReelsScreen(
                 ReelPagerItem(
                     reel = reel,
                     currentUid = currentUid,
+                    isActive = pagerState.currentPage == page,
                     isSaved = savedPostIds.contains(reel.id),
                     isFollowing = followingSet.contains(reel.authorId),
                     onToggleLike = { onToggleLike(reel) },
@@ -229,6 +229,7 @@ fun InstagramReelsScreen(
 private fun ReelPagerItem(
     reel: SocialPost,
     currentUid: String,
+    isActive: Boolean,
     isSaved: Boolean,
     isFollowing: Boolean,
     onToggleLike: () -> Unit,
@@ -243,6 +244,7 @@ private fun ReelPagerItem(
     val isLiked = reel.isLikedBy(currentUid)
     val isMine = reel.authorId == currentUid
     var isPaused by remember(reel.id) { mutableStateOf(false) }
+    var hasRenderedFirstFrame by remember(reel.id) { mutableStateOf(false) }
     var showHeartBurst by remember(reel.id) { mutableStateOf(false) }
 
     val infiniteTransition = rememberInfiniteTransition(label = "reel_ambient_motion")
@@ -266,6 +268,7 @@ private fun ReelPagerItem(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(Color.Black)
             .pointerInput(reel.id) {
                 detectTapGestures(
                     onTap = { isPaused = !isPaused },
@@ -278,21 +281,26 @@ private fun ReelPagerItem(
     ) {
         val activeVideoUrl = reel.videoUrl.ifBlank { if (reel.hasVideo) reel.imageUrl else "" }
         if (activeVideoUrl.isNotBlank()) {
-            if (reel.imageUrl.isNotBlank() && reel.imageUrl != activeVideoUrl) {
-                AsyncImage(
-                    model = reel.imageUrl,
-                    contentDescription = reel.caption.ifBlank { "Reel by ${reel.authorUsername}" },
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-            ReelVideoPlayerLayer(
+            com.example.ui.components.SocialVideoPlayer(
                 videoUrl = activeVideoUrl,
-                isPaused = isPaused,
+                isMuted = false,
+                isPaused = isPaused || !isActive,
+                centerCrop = false,
+                onFirstFrameRendered = { hasRenderedFirstFrame = true },
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("reel_video_player_${reel.id}")
             )
+            if (!hasRenderedFirstFrame && reel.imageUrl.isNotBlank() && reel.imageUrl != activeVideoUrl) {
+                AsyncImage(
+                    model = reel.imageUrl,
+                    contentDescription = reel.caption.ifBlank { "Reel by ${reel.authorUsername}" },
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black)
+                )
+            }
         } else {
             AsyncImage(
                 model = reel.imageUrl,
@@ -495,61 +503,6 @@ private fun ReelPagerItem(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ReelVideoPlayerLayer(
-    videoUrl: String,
-    isPaused: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val playableUri = com.example.data.media.rememberPlayableMediaUri(videoUrl) ?: return
-    androidx.compose.runtime.key(playableUri) {
-        val currentIsPaused by androidx.compose.runtime.rememberUpdatedState(isPaused)
-        var isPrepared by remember { mutableStateOf(false) }
-        var videoViewRef by remember { mutableStateOf<android.widget.VideoView?>(null) }
-
-        androidx.compose.runtime.DisposableEffect(playableUri) {
-            onDispose {
-                runCatching { videoViewRef?.stopPlayback() }
-                videoViewRef = null
-                isPrepared = false
-            }
-        }
-
-        if (playableUri.isNotBlank()) {
-            androidx.compose.ui.viewinterop.AndroidView(
-                factory = { ctx ->
-                    android.widget.VideoView(ctx).apply {
-                        videoViewRef = this
-                        setOnPreparedListener { mp ->
-                            isPrepared = true
-                            mp.isLooping = true
-                            runCatching { mp.setVolume(1f, 1f) }
-                            if (!currentIsPaused) {
-                                runCatching { start() }
-                            }
-                        }
-                        setOnErrorListener { _, _, _ ->
-                            isPrepared = false
-                            true
-                        }
-                        runCatching { setVideoURI(Uri.parse(playableUri)) }
-                    }
-                },
-                update = { videoView ->
-                    if (!isPrepared) return@AndroidView
-                    val playing = runCatching { videoView.isPlaying }.getOrDefault(false)
-                    if (currentIsPaused && playing) {
-                        runCatching { videoView.pause() }
-                    } else if (!currentIsPaused && !playing) {
-                        runCatching { videoView.start() }
-                    }
-                },
-                modifier = modifier
-            )
         }
     }
 }

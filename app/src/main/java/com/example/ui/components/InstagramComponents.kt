@@ -1,7 +1,5 @@
 package com.example.ui.components
 
-import android.net.Uri
-import android.widget.VideoView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
@@ -454,21 +452,30 @@ fun InstagramPostCard(
                 .testTag("post_media_container_${post.id}"),
             contentAlignment = Alignment.Center
         ) {
-            AsyncImage(
-                model = imageRequest,
-                contentDescription = post.caption.ifBlank { "Post by ${post.authorUsername}" },
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+            var hasRenderedFirstFrame by remember(post.id, post.videoUrl) { mutableStateOf(false) }
 
             if (post.hasVideo) {
                 val activeVideoUrl = post.videoUrl.ifBlank { post.imageUrl }
-                FeedInlineVideoLayer(
+                SocialVideoPlayer(
                     videoUrl = activeVideoUrl,
                     isMuted = isVideoMuted,
                     isPaused = isVideoPaused,
+                    centerCrop = true,
+                    onFirstFrameRendered = { hasRenderedFirstFrame = true },
                     modifier = Modifier.fillMaxSize()
                 )
+            }
+
+            if (!post.hasVideo || !hasRenderedFirstFrame) {
+                AsyncImage(
+                    model = imageRequest,
+                    contentDescription = post.caption.ifBlank { "Post by ${post.authorUsername}" },
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            if (post.hasVideo) {
 
                 if (isVideoPaused) {
                     Surface(
@@ -950,73 +957,6 @@ private fun buildRichCaptionAnnotatedString(
     }
     if (cursor < body.length) {
         append(body.substring(cursor))
-    }
-}
-
-@Composable
-private fun FeedInlineVideoLayer(
-    videoUrl: String,
-    isMuted: Boolean,
-    isPaused: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val playableUri = com.example.data.media.rememberPlayableMediaUri(videoUrl) ?: return
-    androidx.compose.runtime.key(playableUri) {
-        val currentIsMuted by androidx.compose.runtime.rememberUpdatedState(isMuted)
-        val currentIsPaused by androidx.compose.runtime.rememberUpdatedState(isPaused)
-        var isPrepared by remember { mutableStateOf(false) }
-        var mediaPlayerRef by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
-        var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
-
-        DisposableEffect(playableUri) {
-            onDispose {
-                runCatching { videoViewRef?.stopPlayback() }
-                videoViewRef = null
-                mediaPlayerRef = null
-                isPrepared = false
-            }
-        }
-
-        if (playableUri.isNotBlank()) {
-            AndroidView(
-                factory = { ctx ->
-                    VideoView(ctx).apply {
-                        videoViewRef = this
-                        setOnPreparedListener { mp ->
-                            mediaPlayerRef = mp
-                            isPrepared = true
-                            mp.isLooping = true
-                            val volume = if (currentIsMuted) 0f else 1f
-                            runCatching { mp.setVolume(volume, volume) }
-                            if (!currentIsPaused) {
-                                runCatching { start() }
-                            }
-                        }
-                        setOnErrorListener { _, _, _ ->
-                            isPrepared = false
-                            true
-                        }
-                        runCatching { setVideoURI(Uri.parse(playableUri)) }
-                    }
-                },
-                update = { videoView ->
-                    if (!isPrepared) return@AndroidView
-                    mediaPlayerRef?.let { mp ->
-                        runCatching {
-                            val vol = if (currentIsMuted) 0f else 1f
-                            mp.setVolume(vol, vol)
-                        }
-                    }
-                    val playing = runCatching { videoView.isPlaying }.getOrDefault(false)
-                    if (currentIsPaused && playing) {
-                        runCatching { videoView.pause() }
-                    } else if (!currentIsPaused && !playing) {
-                        runCatching { videoView.start() }
-                    }
-                },
-                modifier = modifier
-            )
-        }
     }
 }
 
