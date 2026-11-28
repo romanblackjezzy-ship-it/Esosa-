@@ -289,7 +289,7 @@ private fun ReelPagerItem(
                 videoUrl = activeVideoUrl,
                 isMuted = false,
                 isPaused = isPaused || !isActive,
-                centerCrop = false,
+                centerCrop = true,
                 onFirstFrameRendered = { hasRenderedFirstFrame = true },
                 modifier = Modifier
                     .fillMaxSize()
@@ -299,7 +299,7 @@ private fun ReelPagerItem(
                 AsyncImage(
                     model = reel.imageUrl,
                     contentDescription = reel.caption.ifBlank { "Reel by ${reel.authorUsername}" },
-                    contentScale = ContentScale.Fit,
+                    contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
                         .background(Color.Black)

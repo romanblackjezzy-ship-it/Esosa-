@@ -514,7 +514,7 @@ fun InstagramProfileScreen(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = effectiveBio.ifBlank { "No bio" },
+                        text = effectiveBio.ifBlank { "No bio:" },
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
                         color = if (effectiveBio.isNotBlank()) {
                             MaterialTheme.colorScheme.onBackground
@@ -1301,17 +1301,23 @@ fun InstagramProfileScreen(
                             .fillMaxWidth()
                             .testTag("edit_profile_name_input")
                     )
+                    val canChange = userProfile.canChangeUsername()
+                    val remainingChanges = userProfile.remainingMonthlyUsernameChanges()
                     OutlinedTextField(
                         value = usernameDraft,
-                        onValueChange = { if (!userProfile.hasUpdatedUsername && it.length <= 32) usernameDraft = it },
+                        onValueChange = { if (canChange && it.length <= 32) usernameDraft = it },
                         label = { Text("Username") },
                         placeholder = { Text("Enter username") },
                         prefix = { Text("@") },
                         singleLine = true,
-                        enabled = !userProfile.hasUpdatedUsername,
-                        supportingText = if (userProfile.hasUpdatedUsername) {
-                            { Text("Username can only be changed once and has already been updated.", color = MaterialTheme.colorScheme.error) }
-                        } else null,
+                        enabled = canChange,
+                        supportingText = {
+                            if (!canChange) {
+                                Text("You have reached the limit of 3 username changes this month.", color = MaterialTheme.colorScheme.error)
+                            } else {
+                                Text("You can change your username $remainingChanges more time(s) this month.")
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("edit_profile_username_input")
