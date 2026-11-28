@@ -263,7 +263,7 @@ fun InstagramProfileScreen(
         authorSamplePost?.authorDisplayName?.ifBlank { targetHandle } ?: targetHandle
     }
     val effectivePhotoUrl = if (isCurrentUser) userProfile.photoUrl else (authorSamplePost?.authorPhotoUrl ?: "")
-    val effectiveBio = if (isCurrentUser) userProfile.bio else "Welcome to my official profile on Esosa."
+    val effectiveBio = if (isCurrentUser) userProfile.bio else ""
     val effectiveHandleLabel = if (isCurrentUser) handleLabel else "@$targetHandle"
 
     val profilePosts = remember(allPosts, effectiveUid, targetHandle, isCurrentUser, currentUid) {
@@ -498,14 +498,17 @@ fun InstagramProfileScreen(
                         ),
                         color = MaterialTheme.colorScheme.onBackground
                     )
-                    if (effectiveBio.isNotBlank()) {
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = effectiveBio,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = effectiveBio.ifBlank { "No bio" },
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                        color = if (effectiveBio.isNotBlank()) {
+                            MaterialTheme.colorScheme.onBackground
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.testTag("profile_bio_text")
+                    )
                     if (isUploadingAvatar && isCurrentUser) {
                         Spacer(Modifier.height(6.dp))
                         Text(

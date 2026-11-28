@@ -348,14 +348,12 @@ fun SettingsScreen(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            if (userProfile.bio.isNotBlank()) {
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = userProfile.bio,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = userProfile.bio.ifBlank { "No bio" },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             Spacer(Modifier.height(6.dp))
                             Surface(
                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
