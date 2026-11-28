@@ -20,6 +20,7 @@
         "fcmTokens": { "type": "array", "description": "Registered device FCM tokens for push notifications" },
         "notificationsEnabled": { "type": "boolean", "description": "Whether incoming message and social notifications are enabled" },
         "role": { "type": "string", "enum": ["member", "moderator"], "description": "Server-assigned role controlling moderator alerts" },
+        "hasUpdatedUsername": { "type": "boolean", "description": "Whether the user has used their single allowed username edit" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
@@ -318,6 +319,27 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
       "required": ["usedBytes", "quotaBytes", "warningThresholdPercent", "fileCount", "photoBytes", "videoBytes", "audioBytes", "activeBackendLabel", "updatedAt"]
+    },
+    "PostReport": {
+      "title": "PostReport",
+      "description": "Community moderation report submitted against a post or Reel with reason and explanation.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string", "description": "Reported SocialPost document ID" },
+        "postAuthorId": { "type": "string", "description": "Author UID of the reported post" },
+        "postAuthorUsername": { "type": "string", "description": "Author handle of the reported post" },
+        "postMediaType": { "type": "string", "enum": ["photo", "reel"], "description": "Media type of the reported post" },
+        "postCaption": { "type": "string", "description": "Caption snippet of the reported post" },
+        "postImageUrl": { "type": "string", "description": "Optional preview image URL of the reported post" },
+        "reporterUid": { "type": "string", "description": "Reporter Firebase Auth UID" },
+        "reporterUsername": { "type": "string", "description": "Reporter handle" },
+        "reason": { "type": "string", "description": "Selected report category reason" },
+        "details": { "type": "string", "description": "Optional reporter explanation of why the post was reported" },
+        "status": { "type": "string", "enum": ["pending", "removed", "dismissed"], "description": "Moderation status" },
+        "reviewedByUid": { "type": "string", "description": "Moderator UID who reviewed the report" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["postId", "postAuthorId", "postAuthorUsername", "postMediaType", "postCaption", "reporterUid", "reporterUsername", "reason", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -400,6 +422,10 @@
     "/storage_usage/{usageDocId}": {
       "schema": { "$ref": "#/entities/StorageUsageSummary" },
       "description": "Global Firebase Storage usage metrics and moderator warning threshold configuration."
+    },
+    "/post_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/PostReport" },
+      "description": "User-submitted post moderation reports readable and actionable by moderators."
     }
   }
 }

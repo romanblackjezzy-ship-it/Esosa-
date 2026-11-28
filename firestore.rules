@@ -38,6 +38,7 @@ service cloud.firestore {
              (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
              (!('fcmTokens' in data) || (data.fcmTokens is list && data.fcmTokens.size() <= 10)) &&
              (!('role' in data) || data.role in ['member', 'moderator']) &&
+             (!('hasUpdatedUsername' in data) || data.hasUpdatedUsername is bool) &&
              data.notificationsEnabled is bool &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -267,7 +268,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'email', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'username', 'bio', 'avatarKey', 'phoneNumber', 'authMethod', 'themeMode', 'language', 'fcmToken', 'fcmTokens', 'role', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'username', 'bio', 'avatarKey', 'phoneNumber', 'authMethod', 'themeMode', 'language', 'fcmToken', 'fcmTokens', 'role', 'hasUpdatedUsername', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
                        (!('role' in incoming()) || incoming().role == 'member') &&
                        isValidUserProfile(incoming());
 
@@ -278,7 +279,11 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        (!('role' in incoming()) || incoming().role == existing().get('role', 'member')) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'username', 'bio', 'avatarKey', 'phoneNumber', 'authMethod', 'themeMode', 'language', 'fcmToken', 'fcmTokens', 'notificationsEnabled', 'updatedAt']);
+                       (!existing().get('hasUpdatedUsername', false) || (
+                         incoming().get('username', '') == existing().get('username', '') &&
+                         incoming().get('hasUpdatedUsername', false) == true
+                       )) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'username', 'bio', 'avatarKey', 'phoneNumber', 'authMethod', 'themeMode', 'language', 'fcmToken', 'fcmTokens', 'hasUpdatedUsername', 'notificationsEnabled', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
 
@@ -585,45 +590,54 @@ service cloud.firestore {
                        isValidId(postId) &&
                        isValidSocialPost(incoming()) &&
                        incoming().authorId == existing().authorId &&
-                       incoming().authorUsername == existing().authorUsername &&
-                       incoming().authorDisplayName == existing().authorDisplayName &&
                        incoming().mediaType == existing().mediaType &&
                        incoming().imageUrl == existing().imageUrl &&
                        incoming().createdAt == existing().createdAt &&
                        (!('videoUrl' in existing()) ? !('videoUrl' in incoming()) : incoming().videoUrl == existing().videoUrl) &&
                        (!('storagePath' in existing()) ? !('storagePath' in incoming()) : incoming().storagePath == existing().storagePath) &&
-                       (!('authorPhotoUrl' in existing()) ? !('authorPhotoUrl' in incoming()) : incoming().authorPhotoUrl == existing().authorPhotoUrl) &&
                        (
-                         // Toggle own UID in likedByUids
                          (
-                           incoming().diff(existing()).affectedKeys().hasOnly(['likedByUids']) &&
+                           incoming().authorUsername == existing().authorUsername &&
+                           incoming().authorDisplayName == existing().authorDisplayName &&
+                           (!('authorPhotoUrl' in existing()) ? !('authorPhotoUrl' in incoming()) : incoming().authorPhotoUrl == existing().authorPhotoUrl) &&
                            (
+                             // Toggle own UID in likedByUids
                              (
-                               !(request.auth.uid in existing().likedByUids) &&
-                               (request.auth.uid in incoming().likedByUids) &&
-                               incoming().likedByUids.hasAll(existing().likedByUids) &&
-                               incoming().likedByUids.size() == existing().likedByUids.size() + 1
-                             ) || (
-                               (request.auth.uid in existing().likedByUids) &&
-                               !(request.auth.uid in incoming().likedByUids) &&
-                               existing().likedByUids.hasAll(incoming().likedByUids) &&
-                               incoming().likedByUids.size() == existing().likedByUids.size() - 1
+                               incoming().diff(existing()).affectedKeys().hasOnly(['likedByUids']) &&
+                               (
+                                 (
+                                   !(request.auth.uid in existing().likedByUids) &&
+                                   (request.auth.uid in incoming().likedByUids) &&
+                                   incoming().likedByUids.hasAll(existing().likedByUids) &&
+                                   incoming().likedByUids.size() == existing().likedByUids.size() + 1
+                                 ) || (
+                                   (request.auth.uid in existing().likedByUids) &&
+                                   !(request.auth.uid in incoming().likedByUids) &&
+                                   existing().likedByUids.hasAll(incoming().likedByUids) &&
+                                   incoming().likedByUids.size() == existing().likedByUids.size() - 1
+                                 )
+                               )
+                             ) ||
+                             // Increment commentCount by 1 when posting a comment
+                             (
+                               incoming().diff(existing()).affectedKeys().hasOnly(['commentCount']) &&
+                               incoming().commentCount == existing().commentCount + 1
+                             ) ||
+                             // Author edits caption/location/audioLabel/taggedUsernames
+                             (
+                               existing().authorId == request.auth.uid &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'location', 'audioLabel', 'taggedUsernames'])
                              )
                            )
                          ) ||
-                         // Increment commentCount by 1 when posting a comment
-                         (
-                           incoming().diff(existing()).affectedKeys().hasOnly(['commentCount']) &&
-                           incoming().commentCount == existing().commentCount + 1
-                         ) ||
-                         // Author edits caption/location/audioLabel/taggedUsernames
+                         // Author syncs updated profile display name, username, or avatar across own posts
                          (
                            existing().authorId == request.auth.uid &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'location', 'audioLabel', 'taggedUsernames'])
+                           incoming().diff(existing()).affectedKeys().hasOnly(['authorUsername', 'authorDisplayName', 'authorPhotoUrl'])
                          )
                        );
 
-      allow delete: if isSignedIn() && isValidId(postId) && existing().authorId == request.auth.uid;
+      allow delete: if isSignedIn() && isValidId(postId) && (existing().authorId == request.auth.uid || isModerator());
 
       match /comments/{commentId} {
         allow get: if isSignedIn() && isValidId(postId) && isValidId(commentId);
@@ -669,7 +683,6 @@ service cloud.firestore {
                        isValidId(storyId) &&
                        isValidSocialStory(incoming()) &&
                        incoming().authorId == existing().authorId &&
-                       incoming().authorUsername == existing().authorUsername &&
                        incoming().caption == existing().caption &&
                        incoming().createdAt == existing().createdAt &&
                        (!('imageUrl' in existing()) ? !('imageUrl' in incoming()) : incoming().imageUrl == existing().imageUrl) &&
@@ -677,21 +690,30 @@ service cloud.firestore {
                        (!('storagePath' in existing()) ? !('storagePath' in incoming()) : incoming().storagePath == existing().storagePath) &&
                        (
                          (
-                           incoming().diff(existing()).affectedKeys().hasOnly(['viewedByUids']) &&
-                           !(request.auth.uid in existing().viewedByUids) &&
-                           (request.auth.uid in incoming().viewedByUids) &&
-                           incoming().viewedByUids.hasAll(existing().viewedByUids) &&
-                           incoming().viewedByUids.size() == existing().viewedByUids.size() + 1
-                         ) ||
-                         (
-                           incoming().diff(existing()).affectedKeys().hasOnly(['reactions']) &&
-                           incoming().reactions is map &&
-                           incoming().reactions.size() <= 16
+                           incoming().authorUsername == existing().authorUsername &&
+                           (
+                             (
+                               incoming().diff(existing()).affectedKeys().hasOnly(['viewedByUids']) &&
+                               !(request.auth.uid in existing().viewedByUids) &&
+                               (request.auth.uid in incoming().viewedByUids) &&
+                               incoming().viewedByUids.hasAll(existing().viewedByUids) &&
+                               incoming().viewedByUids.size() == existing().viewedByUids.size() + 1
+                             ) ||
+                             (
+                               incoming().diff(existing()).affectedKeys().hasOnly(['reactions']) &&
+                               incoming().reactions is map &&
+                               incoming().reactions.size() <= 16
+                             ) ||
+                             (
+                               existing().authorId == request.auth.uid &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['archived']) &&
+                               incoming().archived is bool
+                             )
+                           )
                          ) ||
                          (
                            existing().authorId == request.auth.uid &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['archived']) &&
-                           incoming().archived is bool
+                           incoming().diff(existing()).affectedKeys().hasOnly(['authorUsername', 'authorPhotoUrl'])
                          )
                        );
 
@@ -842,6 +864,50 @@ service cloud.firestore {
                        );
 
       allow delete: if false;
+    }
+
+    function isValidPostReport(data) {
+      return isValidId(data.postId) &&
+             data.postAuthorId is string && data.postAuthorId.size() >= 1 && data.postAuthorId.size() <= 128 &&
+             data.postAuthorUsername is string && data.postAuthorUsername.size() >= 1 && data.postAuthorUsername.size() <= 40 &&
+             data.postMediaType in ['photo', 'reel'] &&
+             data.postCaption is string && data.postCaption.size() <= 2200 &&
+             (!('postImageUrl' in data) || (data.postImageUrl is string && data.postImageUrl.size() <= 2000)) &&
+             data.reporterUid is string && data.reporterUid.size() >= 1 && data.reporterUid.size() <= 128 &&
+             data.reporterUsername is string && data.reporterUsername.size() >= 1 && data.reporterUsername.size() <= 40 &&
+             data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 80 &&
+             (!('details' in data) || (data.details is string && data.details.size() <= 500)) &&
+             data.status in ['pending', 'removed', 'dismissed'] &&
+             (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // 12. Community Post Moderation Reports
+    match /post_reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && (existing().reporterUid == request.auth.uid || isModerator());
+      allow list: if isModerator();
+
+      allow create: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       incoming().reporterUid == request.auth.uid &&
+                       incoming().status == 'pending' &&
+                       exists(/databases/$(database)/documents/posts/$(incoming().postId)) &&
+                       incoming().keys().hasAll(['postId', 'postAuthorId', 'postAuthorUsername', 'postMediaType', 'postCaption', 'reporterUid', 'reporterUsername', 'reason', 'status', 'createdAt']) &&
+                       incoming().keys().hasOnly(['postId', 'postAuthorId', 'postAuthorUsername', 'postMediaType', 'postCaption', 'postImageUrl', 'reporterUid', 'reporterUsername', 'reason', 'details', 'status', 'createdAt']) &&
+                       isValidPostReport(incoming());
+
+      allow update: if isModerator() &&
+                       isValidId(reportId) &&
+                       isValidPostReport(incoming()) &&
+                       incoming().postId == existing().postId &&
+                       incoming().reporterUid == existing().reporterUid &&
+                       incoming().reason == existing().reason &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedByUid']) &&
+                       incoming().status in ['removed', 'dismissed'] &&
+                       incoming().reviewedByUid == request.auth.uid;
+
+      allow delete: if isModerator() && isValidId(reportId);
     }
   }
 }

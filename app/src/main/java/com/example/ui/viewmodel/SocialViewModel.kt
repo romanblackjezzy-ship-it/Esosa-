@@ -8,6 +8,7 @@ import com.example.core.UiState
 import com.example.data.model.MediaCropSpec
 import com.example.data.model.PostComment
 import com.example.data.model.PostFilter
+import com.example.data.model.PostReport
 import com.example.data.model.SocialMediaType
 import com.example.data.model.SocialPost
 import com.example.data.model.SocialStory
@@ -15,10 +16,12 @@ import com.example.data.model.StoryHighlight
 import com.example.data.model.StoryReactions
 import com.example.data.model.StoryReply
 import com.example.data.model.UserFollowEdge
+import com.example.data.model.UserProfile
 import com.example.data.remote.FirestoreSocialService
 import com.example.data.repository.SocialRepository
 import com.example.notifications.EsosaNotificationManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -30,6 +33,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
@@ -60,6 +65,26 @@ class SocialViewModel(
     private val _hasMorePosts = MutableStateFlow(true)
     val hasMorePosts: StateFlow<Boolean> = _hasMorePosts.asStateFlow()
 
+    private val profileStateFlow: StateFlow<UserProfile> =
+        profilePreferences?.profileFlow ?: MutableStateFlow(UserProfile())
+
+    private val _isModeratorAccess = MutableStateFlow(false)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val postReports: StateFlow<List<PostReport>> = _isModeratorAccess
+        .flatMapLatest { isModerator ->
+            if (isModerator) {
+                repository.observePostReports().catch { emit(emptyList()) }
+            } else {
+                flowOf(emptyList())
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
+
     private var hasInitializedLikeBaseline = false
     private val knownLikesByMyPost = mutableMapOf<String, Set<String>>()
 
@@ -76,15 +101,18 @@ class SocialViewModel(
                     }
                 },
             _pagedOlderPosts,
-            _deletedPostIds
-        ) { headPosts, olderPosts, deletedIds ->
+            _deletedPostIds,
+            profileStateFlow
+        ) { headPosts, olderPosts, deletedIds, profile ->
             val combined = LinkedHashMap<String, SocialPost>(headPosts.size + olderPosts.size)
             headPosts.forEach { post ->
-                if (post.id !in deletedIds) combined[post.id] = post
+                if (post.id !in deletedIds) {
+                    combined[post.id] = applyCurrentProfileOverlay(post, profile)
+                }
             }
             olderPosts.forEach { post ->
                 if (post.id !in deletedIds && !combined.containsKey(post.id)) {
-                    combined[post.id] = post
+                    combined[post.id] = applyCurrentProfileOverlay(post, profile)
                 }
             }
             combined.values.sortedByDescending { it.createdAtMillis }
@@ -129,19 +157,21 @@ class SocialViewModel(
         combine(
             merge(repository.observeStories(), _manualStoriesFlow),
             _optimisticStoryReactions,
-            _optimisticArchivedStates
-        ) { liveStories, optimisticReactions, optimisticArchived ->
-            if (optimisticReactions.isEmpty() && optimisticArchived.isEmpty()) {
-                liveStories
-            } else {
-                liveStories.map { story ->
-                    val reactionOverride = optimisticReactions[story.id]
-                    val archivedOverride = optimisticArchived[story.id]
-                    story.copy(
-                        reactions = reactionOverride ?: story.reactions,
-                        archived = archivedOverride ?: story.archived
+            _optimisticArchivedStates,
+            profileStateFlow
+        ) { liveStories, optimisticReactions, optimisticArchived, profile ->
+            liveStories.map { rawStory ->
+                val reactionOverride = optimisticReactions[rawStory.id]
+                val archivedOverride = optimisticArchived[rawStory.id]
+                val withOverrides = if (reactionOverride != null || archivedOverride != null) {
+                    rawStory.copy(
+                        reactions = reactionOverride ?: rawStory.reactions,
+                        archived = archivedOverride ?: rawStory.archived
                     )
+                } else {
+                    rawStory
                 }
+                applyCurrentProfileOverlay(withOverrides, profile)
             }
         }
             .catch { emit(emptyList()) }
@@ -165,8 +195,9 @@ class SocialViewModel(
             repository.observeUserStories().catch { emit(emptyList()) },
             stories,
             _optimisticStoryReactions,
-            _optimisticArchivedStates
-        ) { userStories, liveStories, optimisticReactions, optimisticArchived ->
+            _optimisticArchivedStates,
+            profileStateFlow
+        ) { userStories, liveStories, optimisticReactions, optimisticArchived, profile ->
             val uid = currentUserId
             if (uid.isBlank()) return@combine emptyList()
 
@@ -183,10 +214,11 @@ class SocialViewModel(
             val withOverrides = merged.values.map { story ->
                 val reactionOverride = optimisticReactions[story.id]
                 val archivedOverride = optimisticArchived[story.id]
-                story.copy(
+                val updated = story.copy(
                     reactions = reactionOverride ?: story.reactions,
                     archived = archivedOverride ?: story.archived
                 )
+                applyCurrentProfileOverlay(updated, profile)
             }
 
             withOverrides.forEach { story ->
@@ -252,7 +284,37 @@ class SocialViewModel(
             )
 
     private val _commentsByPost = MutableStateFlow<Map<String, List<PostComment>>>(emptyMap())
-    val commentsByPost: StateFlow<Map<String, List<PostComment>>> = _commentsByPost.asStateFlow()
+    val commentsByPost: StateFlow<Map<String, List<PostComment>>> =
+        combine(_commentsByPost, profileStateFlow) { map, profile ->
+            val activeUid = profile.userId.ifBlank { currentUserId }
+            if (activeUid.isBlank() || activeUid == LocalProfilePreferences.LOCAL_USER_ID) {
+                map
+            } else {
+                val resolvedHandle = SocialRepository.resolveUsername(
+                    preferredUsername = profile.username,
+                    displayName = profile.displayName,
+                    email = profile.phoneOrEmail.takeIf { it.contains("@") },
+                    uid = activeUid
+                )
+                val resolvedPhoto = profile.photoUrl.trim()
+                map.mapValues { (_, list) ->
+                    list.map { comment ->
+                        if (comment.authorId == activeUid) {
+                            comment.copy(
+                                authorUsername = resolvedHandle,
+                                authorPhotoUrl = resolvedPhoto.ifBlank { comment.authorPhotoUrl }
+                            )
+                        } else {
+                            comment
+                        }
+                    }
+                }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyMap()
+        )
     private val commentObserverJobs = mutableMapOf<String, Job>()
 
     private val _repliesByStory = MutableStateFlow<Map<String, List<StoryReply>>>(emptyMap())
@@ -666,6 +728,121 @@ class SocialViewModel(
         viewModelScope.launch {
             runCatching { repository.deleteHighlight(highlightId) }
                 .onSuccess { showStatusBanner("Highlight deleted") }
+        }
+    }
+
+    fun setModeratorAccess(isModerator: Boolean) {
+        _isModeratorAccess.value = isModerator
+    }
+
+    fun syncAuthorProfileOnPosts(
+        displayName: String,
+        username: String,
+        photoUrl: String
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repository.syncAuthorProfileAcrossContent(
+                    displayName = displayName,
+                    username = username,
+                    photoUrl = photoUrl
+                )
+            }
+        }
+    }
+
+    fun reportPost(
+        post: SocialPost,
+        reason: String,
+        details: String,
+        onSubmitted: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repository.submitPostReport(
+                    post = post,
+                    reason = reason,
+                    details = details
+                )
+            }.onSuccess {
+                showStatusBanner("Report sent to moderators. Thank you.")
+                onSubmitted()
+            }.onFailure { err ->
+                _actionError.value = err.localizedMessage ?: "Failed to submit post report."
+            }
+        }
+    }
+
+    fun dismissPostReport(report: PostReport) {
+        if (!_isModeratorAccess.value) return
+        viewModelScope.launch {
+            runCatching { repository.dismissPostReport(report.id) }
+                .onSuccess { showStatusBanner("Report dismissed") }
+                .onFailure { _actionError.value = it.localizedMessage ?: "Failed to dismiss report." }
+        }
+    }
+
+    fun removeReportedPost(report: PostReport) {
+        if (!_isModeratorAccess.value) return
+        viewModelScope.launch {
+            runCatching { repository.removeReportedPost(report) }
+                .onSuccess {
+                    _deletedPostIds.value = _deletedPostIds.value + report.postId
+                    _pagedOlderPosts.value = _pagedOlderPosts.value.filterNot { it.id == report.postId }
+                    showStatusBanner("Reported post removed")
+                }
+                .onFailure { _actionError.value = it.localizedMessage ?: "Failed to remove reported post." }
+        }
+    }
+
+    private fun applyCurrentProfileOverlay(post: SocialPost, profile: UserProfile): SocialPost {
+        val activeUid = profile.userId.ifBlank { currentUserId }
+        if (activeUid.isBlank() || post.authorId != activeUid || activeUid == LocalProfilePreferences.LOCAL_USER_ID) {
+            return post
+        }
+        val resolvedDisplayName = profile.displayName.trim().ifBlank { post.authorDisplayName }
+        val resolvedHandle = SocialRepository.resolveUsername(
+            preferredUsername = profile.username,
+            displayName = resolvedDisplayName,
+            email = profile.phoneOrEmail.takeIf { it.contains("@") },
+            uid = activeUid
+        )
+        val resolvedPhotoUrl = profile.photoUrl.trim().ifBlank { post.authorPhotoUrl }
+        return if (
+            resolvedHandle == post.authorUsername &&
+            resolvedDisplayName == post.authorDisplayName &&
+            resolvedPhotoUrl == post.authorPhotoUrl
+        ) {
+            post
+        } else {
+            post.copy(
+                authorUsername = resolvedHandle,
+                authorDisplayName = resolvedDisplayName,
+                authorPhotoUrl = resolvedPhotoUrl
+            )
+        }
+    }
+
+    private fun applyCurrentProfileOverlay(story: SocialStory, profile: UserProfile): SocialStory {
+        val activeUid = profile.userId.ifBlank { currentUserId }
+        if (activeUid.isBlank() || story.authorId != activeUid || activeUid == LocalProfilePreferences.LOCAL_USER_ID) {
+            return story
+        }
+        val resolvedDisplayName = profile.displayName.trim()
+        val resolvedHandle = SocialRepository.resolveUsername(
+            preferredUsername = profile.username,
+            displayName = resolvedDisplayName,
+            email = profile.phoneOrEmail.takeIf { it.contains("@") },
+            uid = activeUid
+        )
+        val resolvedPhotoUrl = profile.photoUrl.trim().ifBlank { story.authorPhotoUrl }
+        return if (resolvedHandle == story.authorUsername && resolvedPhotoUrl == story.authorPhotoUrl) {
+            story
+        } else {
+            story.copy(
+                authorUsername = resolvedHandle,
+                authorPhotoUrl = resolvedPhotoUrl
+            )
         }
     }
 

@@ -54,12 +54,14 @@ open class FirestoreChatSyncService(
         return try {
             val docRef = db.collection(USERS_COLLECTION).document(uid)
             val existing = docRef.get().await()
-            val safeName = (
+            val existingName = existing.getString("displayName")
+            val realFirebaseName = (
                 firebaseUser.displayName?.takeIf { it.isNotBlank() }
-                    ?: localProfile.displayName.takeIf { it.isNotBlank() }
+                    ?: localProfile.displayName.takeIf { it.isNotBlank() && it != "Esosa User" }
                     ?: firebaseUser.email?.substringBefore('@')?.takeIf { it.isNotBlank() }
                     ?: "Esosa User"
                 ).take(80)
+            val safeName = realFirebaseName
             val safeEmail = (
                 firebaseUser.email?.takeIf { it.length >= 3 }
                     ?: localProfile.phoneOrEmail.takeIf { it.contains("@") && it.length >= 3 }
@@ -93,7 +95,7 @@ open class FirestoreChatSyncService(
                 if (existing.getString("email").isNullOrBlank()) {
                     updates["email"] = safeEmail
                 }
-                if (existing.getString("displayName").isNullOrBlank()) {
+                if (existingName.isNullOrBlank() || (existingName == "Esosa User" && realFirebaseName != "Esosa User")) {
                     updates["displayName"] = safeName
                 }
                 if (photoUrl != null && existing.getString("photoUrl").isNullOrBlank()) {

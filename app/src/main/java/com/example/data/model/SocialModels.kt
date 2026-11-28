@@ -244,6 +244,42 @@ data class StoryHighlight(
     val createdAtMillis: Long = 0L
 )
 
+enum class PostReportReason(val id: String, val label: String) {
+    SPAM("spam", "Spam or misleading"),
+    HARASSMENT("harassment", "Harassment or bullying"),
+    HATE_OR_ABUSE("hate_or_abuse", "Hate speech or abusive content"),
+    INAPPROPRIATE("inappropriate", "Nudity or inappropriate content"),
+    VIOLENCE("violence", "Violence or dangerous behavior"),
+    MISINFORMATION("misinformation", "False information"),
+    OTHER("other", "Other")
+}
+
+data class PostReport(
+    val id: String = "",
+    val postId: String = "",
+    val postAuthorId: String = "",
+    val postAuthorUsername: String = "",
+    val postMediaType: String = "photo",
+    val postCaption: String = "",
+    val postImageUrl: String = "",
+    val reporterUid: String = "",
+    val reporterUsername: String = "",
+    val reason: String = "",
+    val details: String = "",
+    val status: String = STATUS_PENDING,
+    val createdAtMillis: Long = 0L,
+    val reviewedByUid: String = ""
+) {
+    val isPending: Boolean
+        get() = status == STATUS_PENDING
+
+    companion object {
+        const val STATUS_PENDING = "pending"
+        const val STATUS_REMOVED = "removed"
+        const val STATUS_DISMISSED = "dismissed"
+    }
+}
+
 object SocialFormatters {
     fun formatCompactCount(count: Int): String {
         val safe = count.coerceAtLeast(0)

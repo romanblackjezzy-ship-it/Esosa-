@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -100,6 +101,7 @@ fun InstagramReelsScreen(
     onShareToDm: (SocialPost) -> Unit,
     onDeleteReel: (SocialPost) -> Unit,
     onUsernameClick: (String) -> Unit = {},
+    onReportReel: (SocialPost) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val allPosts = (postsState as? UiState.Success)?.data.orEmpty()
@@ -186,7 +188,8 @@ fun InstagramReelsScreen(
                     onToggleFollow = { onToggleFollow(reel.authorId, reel.authorUsername) },
                     onShareToDm = { onShareToDm(reel) },
                     onDeleteReel = { onDeleteReel(reel) },
-                    onUsernameClick = onUsernameClick
+                    onUsernameClick = onUsernameClick,
+                    onReportReel = { onReportReel(reel) }
                 )
             }
         }
@@ -239,7 +242,8 @@ private fun ReelPagerItem(
     onToggleFollow: () -> Unit,
     onShareToDm: () -> Unit,
     onDeleteReel: () -> Unit,
-    onUsernameClick: (String) -> Unit = {}
+    onUsernameClick: (String) -> Unit = {},
+    onReportReel: () -> Unit = {}
 ) {
     val isLiked = reel.isLikedBy(currentUid)
     val isMine = reel.authorId == currentUid
@@ -403,6 +407,13 @@ private fun ReelPagerItem(
                 countLabel = if (isSaved) "Saved" else "Save",
                 contentDescription = if (isSaved) "Unsave reel" else "Save reel",
                 onClick = onToggleSave
+            )
+            ReelActionColumnButton(
+                icon = Icons.Outlined.Flag,
+                tint = Color.White,
+                countLabel = "Report",
+                contentDescription = "Report reel",
+                onClick = onReportReel
             )
             if (isMine) {
                 IconButton(

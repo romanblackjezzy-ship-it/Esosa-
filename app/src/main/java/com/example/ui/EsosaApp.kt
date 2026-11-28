@@ -140,6 +140,7 @@ import com.example.ui.components.GlassUpdatePromptOverlay
 import com.example.ui.components.InstagramCommentsSheet
 import com.example.ui.components.InstagramPostDetailDialog
 import com.example.ui.components.InstagramUserAvatar
+import com.example.ui.components.ReportPostDialog
 import com.example.ui.components.SocialStoryViewerDialog
 import com.example.ui.screens.ActiveCallOverlay
 import com.example.ui.screens.AuthOnboardingScreen
@@ -514,6 +515,7 @@ private fun EsosaSocialShell(
     var sharingPost by remember { mutableStateOf<SocialPost?>(null) }
     var activeTopicFilter by remember { mutableStateOf<SocialTopicSelection?>(null) }
     var pendingExploreQuery by remember { mutableStateOf<String?>(null) }
+    var reportingPost by remember { mutableStateOf<SocialPost?>(null) }
 
     var hasMicPermission by remember {
         mutableStateOf(VoiceCallAudioController.hasMicrophonePermission(context))
@@ -628,6 +630,9 @@ private fun EsosaSocialShell(
     val userProfile by roomsViewModel.userProfile.collectAsStateWithLifecycle()
     val storageUsageSummary by roomsViewModel.storageUsageSummary.collectAsStateWithLifecycle()
     val isModerator by roomsViewModel.isModerator.collectAsStateWithLifecycle()
+    LaunchedEffect(isModerator) {
+        socialViewModel.setModeratorAccess(isModerator)
+    }
     val activeSessions by roomsViewModel.activeSessions.collectAsStateWithLifecycle()
     val roomStories by roomsViewModel.stories.collectAsStateWithLifecycle()
     val callLogs by roomsViewModel.callLogs.collectAsStateWithLifecycle()
@@ -668,6 +673,7 @@ private fun EsosaSocialShell(
     val isLoadingMorePosts by socialViewModel.isLoadingMorePosts.collectAsStateWithLifecycle()
     val hasMorePosts by socialViewModel.hasMorePosts.collectAsStateWithLifecycle()
     val socialBanner by socialViewModel.statusBanner.collectAsStateWithLifecycle()
+    val postReports by socialViewModel.postReports.collectAsStateWithLifecycle()
 
     LaunchedEffect(initialPostId, postsState) {
         if (!initialPostId.isNullOrBlank()) {
@@ -735,7 +741,16 @@ private fun EsosaSocialShell(
         if (clean.isNotBlank()) {
             val currentHandle = userProfile.username.trim().removePrefix("@")
             val currentDisplay = userProfile.displayName.trim()
-            if (clean.equals(currentHandle, ignoreCase = true) || clean.equals(currentDisplay, ignoreCase = true)) {
+            val resolvedOwnHandle = SocialRepository.resolveUsername(
+                preferredUsername = userProfile.username,
+                displayName = userProfile.displayName,
+                email = userProfile.phoneOrEmail.takeIf { it.contains("@") },
+                uid = socialViewModel.currentUserId
+            )
+            if ((currentHandle.isNotBlank() && clean.equals(currentHandle, ignoreCase = true)) ||
+                clean.equals(resolvedOwnHandle, ignoreCase = true) ||
+                (currentDisplay.isNotBlank() && clean.equals(currentDisplay, ignoreCase = true))
+            ) {
                 viewingProfileHandle = null
                 secondaryRoute = null
                 activeCommentsPost = null
@@ -748,6 +763,39 @@ private fun EsosaSocialShell(
                 activeDetailPost = null
                 activeTopicFilter = null
             }
+        }
+    }
+
+    val handleProfileUpdate: (String, String, String) -> Unit = { name, username, bio ->
+        roomsViewModel.updateLocalProfile(name, username, bio)
+        val fbUser = Firebase.auth.currentUser
+        val loginFallback = LocalProfilePreferences.resolveFirebaseDisplayName(
+            displayName = fbUser?.displayName,
+            email = fbUser?.email ?: userProfile.phoneOrEmail.takeIf { it.contains("@") }
+        )
+        val resolvedName = name.trim().ifBlank { loginFallback }
+        val resolvedUsername = if (userProfile.hasUpdatedUsername) {
+            userProfile.username
+        } else {
+            username.trim().removePrefix("@").replace(" ", "_").ifBlank { userProfile.username }
+        }
+        socialViewModel.syncAuthorProfileOnPosts(
+            displayName = resolvedName,
+            username = resolvedUsername,
+            photoUrl = userProfile.photoUrl
+        )
+    }
+
+    val handleProfilePhotoUpdate: (ByteArray, (String) -> Unit) -> Unit = { bytes, onDone ->
+        roomsViewModel.updateProfilePhoto(bytes) { uploadedUrl ->
+            if (uploadedUrl.isNotBlank()) {
+                socialViewModel.syncAuthorProfileOnPosts(
+                    displayName = userProfile.displayName,
+                    username = userProfile.username,
+                    photoUrl = uploadedUrl
+                )
+            }
+            onDone(uploadedUrl)
         }
     }
 
@@ -922,12 +970,8 @@ private fun EsosaSocialShell(
                                     viewingProfileHandle = null
                                     secondaryRoute = EsosaSecondaryRoute.SETTINGS
                                 },
-                                onUpdateLocalProfile = { name, username, bio ->
-                                    roomsViewModel.updateLocalProfile(name, username, bio)
-                                },
-                                onUpdateProfilePhoto = { bytes, onDone ->
-                                    roomsViewModel.updateProfilePhoto(bytes, onDone)
-                                },
+                                onUpdateLocalProfile = handleProfileUpdate,
+                                onUpdateProfilePhoto = handleProfilePhotoUpdate,
                                 onSignOut = onSignOut,
                                 modifier = Modifier.weight(1f)
                             )
@@ -1091,9 +1135,7 @@ private fun EsosaSocialShell(
                                     isPlayStoreDistribution = appUpdateViewModel.isPlayStoreDistribution,
                                     activeSessions = activeSessions,
                                     blockedRooms = blockedRooms,
-                                    onUpdateLocalProfile = { name, username, bio ->
-                                        roomsViewModel.updateLocalProfile(name, username, bio)
-                                    },
+                                    onUpdateLocalProfile = handleProfileUpdate,
                                     onToggleNotifications = { roomsViewModel.setNotificationsEnabled(it) },
                                     onSendTestNotification = { roomsViewModel.sendTestNotification() },
                                     onUpdateThemeMode = { roomsViewModel.updateThemeMode(it) },
@@ -1114,14 +1156,15 @@ private fun EsosaSocialShell(
                                     onCheckForUpdatesNow = { appUpdateViewModel.checkForUpdatesNow() },
                                     onOpenUpdateDialog = { appUpdateViewModel.openUpdateDialog() },
                                     onRestartAndInstall = { appUpdateViewModel.completeFlexibleUpdate() },
-                                    onUpdateProfilePhoto = { bytes, onDone ->
-                                        roomsViewModel.updateProfilePhoto(bytes, onDone)
-                                    },
+                                    onUpdateProfilePhoto = handleProfilePhotoUpdate,
                                     storageUsageSummary = storageUsageSummary,
                                     isModerator = isModerator,
                                     onUpdateStorageThreshold = { threshold ->
                                         roomsViewModel.updateStorageWarningThreshold(threshold)
                                     },
+                                    postReports = postReports,
+                                    onDismissPostReport = { report -> socialViewModel.dismissPostReport(report) },
+                                    onRemoveReportedPost = { report -> socialViewModel.removeReportedPost(report) },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -1167,6 +1210,7 @@ private fun EsosaSocialShell(
                                     onToggleFollow = { uid, username -> socialViewModel.toggleFollow(uid, username) },
                                     onShareToDm = { sharingPost = it },
                                     onDeletePost = { socialViewModel.deletePost(it) },
+                                    onReportPost = { reportingPost = it },
                                     modifier = Modifier.weight(1f)
                                 )
 
@@ -1253,6 +1297,7 @@ private fun EsosaSocialShell(
                                     onToggleFollow = { uid, username -> socialViewModel.toggleFollow(uid, username) },
                                     onShareToDm = { sharingPost = it },
                                     onDeleteReel = { socialViewModel.deletePost(it) },
+                                    onReportReel = { reportingPost = it },
                                     modifier = Modifier.weight(1f)
                                 )
 
@@ -1295,12 +1340,8 @@ private fun EsosaSocialShell(
                                     onOpenMessages = { secondaryRoute = EsosaSecondaryRoute.MESSAGES },
                                     onOpenCalls = { secondaryRoute = EsosaSecondaryRoute.CALLS },
                                     onOpenSettings = { secondaryRoute = EsosaSecondaryRoute.SETTINGS },
-                                    onUpdateLocalProfile = { name, username, bio ->
-                                        roomsViewModel.updateLocalProfile(name, username, bio)
-                                    },
-                                    onUpdateProfilePhoto = { bytes, onDone ->
-                                        roomsViewModel.updateProfilePhoto(bytes, onDone)
-                                    },
+                                    onUpdateLocalProfile = handleProfileUpdate,
+                                    onUpdateProfilePhoto = handleProfilePhotoUpdate,
                                     onSignOut = onSignOut,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -1471,7 +1512,24 @@ private fun EsosaSocialShell(
                     socialViewModel.toggleFollow(freshPost.authorId, freshPost.authorUsername)
                 },
                 onShareToDm = { sharingPost = freshPost },
-                onDeletePost = { socialViewModel.deletePost(freshPost) }
+                onDeletePost = { socialViewModel.deletePost(freshPost) },
+                onReportPost = { reportingPost = freshPost }
+            )
+        }
+
+        val reportTarget = reportingPost
+        if (reportTarget != null) {
+            ReportPostDialog(
+                post = reportTarget,
+                onDismiss = { reportingPost = null },
+                onSubmit = { reason, details ->
+                    socialViewModel.reportPost(
+                        post = reportTarget,
+                        reason = reason,
+                        details = details,
+                        onSubmitted = { reportingPost = null }
+                    )
+                }
             )
         }
 

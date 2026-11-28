@@ -34,9 +34,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -54,6 +56,10 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,6 +69,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -108,6 +116,7 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.data.model.ChatKind
 import com.example.data.model.PostComment
+import com.example.data.model.PostReportReason
 import com.example.data.model.SocialFormatters
 import com.example.data.model.SocialMediaType
 import com.example.data.model.SocialPost
@@ -250,7 +259,8 @@ fun InstagramPostCard(
     onUsernameClick: (String) -> Unit = {},
     authorHasStory: Boolean = false,
     isAuthorStoryViewed: Boolean = false,
-    onAuthorStoryClick: (() -> Unit)? = null
+    onAuthorStoryClick: (() -> Unit)? = null,
+    onReportPost: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val isLiked = post.isLikedBy(currentUid)
@@ -395,6 +405,21 @@ fun InstagramPostCard(
                             showMoreMenu = false
                             onShareToDm()
                         }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Report post", color = InstagramHeartRed) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Flag,
+                                contentDescription = null,
+                                tint = InstagramHeartRed
+                            )
+                        },
+                        onClick = {
+                            showMoreMenu = false
+                            onReportPost()
+                        },
+                        modifier = Modifier.testTag("post_report_menu_item_${post.id}")
                     )
                     if (isMine) {
                         DropdownMenuItem(
@@ -1235,7 +1260,8 @@ fun InstagramPostDetailDialog(
     onDeletePost: () -> Unit,
     previewComments: List<PostComment> = emptyList(),
     onHashtagClick: (String) -> Unit = {},
-    onUsernameClick: (String) -> Unit = {}
+    onUsernameClick: (String) -> Unit = {},
+    onReportPost: () -> Unit = {}
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -1289,11 +1315,118 @@ fun InstagramPostDetailDialog(
                             onDeletePost = {
                                 onDeletePost()
                                 onDismiss()
-                            }
+                            },
+                            onReportPost = onReportPost
                         )
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+fun ReportPostDialog(
+    post: SocialPost,
+    onDismiss: () -> Unit,
+    onSubmit: (reason: String, details: String) -> Unit
+) {
+    var selectedReason by remember(post.id) { mutableStateOf(PostReportReason.SPAM) }
+    var detailsDraft by remember(post.id) { mutableStateOf("") }
+    val requiresDetails = selectedReason == PostReportReason.OTHER
+    val canSubmit = !requiresDetails || detailsDraft.trim().length >= 3
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.Flag,
+                contentDescription = "Report post",
+                tint = InstagramHeartRed
+            )
+        },
+        title = {
+            Text(
+                text = "Report to Moderator",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Tell the moderator why you're reporting @${post.authorUsername}'s ${if (post.mediaType == SocialMediaType.REEL) "reel" else "post"}.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                PostReportReason.entries.forEach { reasonOption ->
+                    val isSelected = selectedReason == reasonOption
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { selectedReason = reasonOption }
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .testTag("report_reason_${reasonOption.id}"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = isSelected,
+                            onClick = { selectedReason = reasonOption }
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = reasonOption.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = detailsDraft,
+                    onValueChange = { if (it.length <= 500) detailsDraft = it },
+                    label = { Text("Why are you reporting this post?") },
+                    placeholder = {
+                        Text(
+                            if (requiresDetails) "Please explain the issue (required)..."
+                            else "Add details for the moderator (optional)..."
+                        )
+                    },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("report_details_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSubmit(selectedReason.label, detailsDraft.trim())
+                },
+                enabled = canSubmit,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = InstagramHeartRed,
+                    contentColor = Color.White
+                ),
+                modifier = Modifier.testTag("submit_report_button")
+            ) {
+                Text("Submit Report")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+        modifier = Modifier.testTag("report_post_dialog")
+    )
 }

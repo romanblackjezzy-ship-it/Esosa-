@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.PersonPin
 import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -96,9 +97,13 @@ import com.example.data.model.SocialPost
 import com.example.data.model.SocialStory
 import com.example.data.model.StoryHighlight
 import com.example.data.model.UserFollowEdge
+import com.example.core.LocalProfilePreferences
 import com.example.data.model.UserProfile
+import com.example.data.repository.SocialRepository
 import com.example.ui.components.InstagramUserAvatar
 import com.example.ui.components.SocialStoryViewerDialog
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 
 import com.example.ui.theme.InstagramBlue
 import com.example.ui.theme.InstagramHairline
@@ -235,18 +240,27 @@ fun InstagramProfileScreen(
         }
     }
 
-    val isCurrentUser = remember(viewingUsername, userProfile.username) {
-        viewingUsername.isNullOrBlank() ||
-            viewingUsername.trim().removePrefix("@").equals(userProfile.username.trim().removePrefix("@"), ignoreCase = true)
+    val resolvedOwnHandle = remember(userProfile.username, userProfile.displayName, userProfile.phoneOrEmail, currentUid) {
+        SocialRepository.resolveUsername(
+            preferredUsername = userProfile.username,
+            displayName = userProfile.displayName,
+            email = userProfile.phoneOrEmail.takeIf { it.contains("@") },
+            uid = currentUid
+        )
+    }
+
+    val isCurrentUser = remember(viewingUsername, userProfile.username, resolvedOwnHandle) {
+        val cleanViewing = viewingUsername?.trim()?.removePrefix("@").orEmpty()
+        cleanViewing.isBlank() ||
+            (userProfile.username.isNotBlank() && cleanViewing.equals(userProfile.username.trim().removePrefix("@"), ignoreCase = true)) ||
+            cleanViewing.equals(resolvedOwnHandle.trim().removePrefix("@"), ignoreCase = true)
     }
 
     if (!isCurrentUser) {
         BackHandler { onBack?.invoke() }
     }
 
-    val handleLabel = userProfile.username.ifBlank {
-        userProfile.displayName.lowercase().replace(" ", "_").ifBlank { "esosa_user" }
-    }
+    val handleLabel = userProfile.username.ifBlank { resolvedOwnHandle }
     val targetHandle = remember(viewingUsername, handleLabel) {
         if (!viewingUsername.isNullOrBlank()) viewingUsername.trim().removePrefix("@")
         else handleLabel.trim().removePrefix("@")
@@ -1241,9 +1255,21 @@ fun InstagramProfileScreen(
     }
 
     if (showEditProfileDialog) {
-        var nameDraft by remember(userProfile) { mutableStateOf(userProfile.displayName) }
-        var usernameDraft by remember(userProfile) { mutableStateOf(userProfile.username) }
-        var bioDraft by remember(userProfile) { mutableStateOf(userProfile.bio) }
+        val firebaseUser = Firebase.auth.currentUser
+        val loginDisplayName = remember(showEditProfileDialog, userProfile.phoneOrEmail, firebaseUser) {
+            LocalProfilePreferences.resolveFirebaseDisplayName(
+                displayName = firebaseUser?.displayName,
+                email = firebaseUser?.email ?: userProfile.phoneOrEmail.takeIf { it.contains("@") }
+            )
+        }
+        val initialRestoredName = remember(showEditProfileDialog, userProfile.displayName, loginDisplayName) {
+            userProfile.displayName.trim()
+                .takeIf { it.isNotBlank() && !LocalProfilePreferences.isPlaceholderName(it) }
+                ?: loginDisplayName
+        }
+        var nameDraft by remember(showEditProfileDialog, userProfile) { mutableStateOf(initialRestoredName) }
+        var usernameDraft by remember(showEditProfileDialog, userProfile) { mutableStateOf(userProfile.username) }
+        var bioDraft by remember(showEditProfileDialog, userProfile) { mutableStateOf(userProfile.bio) }
 
         AlertDialog(
             onDismissRequest = { showEditProfileDialog = false },
@@ -1254,37 +1280,63 @@ fun InstagramProfileScreen(
                         value = nameDraft,
                         onValueChange = { if (it.length <= 60) nameDraft = it },
                         label = { Text("Name") },
+                        placeholder = if (loginDisplayName.isNotBlank()) {
+                            { Text(loginDisplayName) }
+                        } else null,
+                        trailingIcon = if (loginDisplayName.isNotBlank() && nameDraft.trim() != loginDisplayName) {
+                            {
+                                IconButton(
+                                    onClick = { nameDraft = loginDisplayName },
+                                    modifier = Modifier.testTag("restore_login_name_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Restore,
+                                        contentDescription = "Restore login name"
+                                    )
+                                }
+                            }
+                        } else null,
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_profile_name_input")
                     )
                     OutlinedTextField(
                         value = usernameDraft,
                         onValueChange = { if (!userProfile.hasUpdatedUsername && it.length <= 32) usernameDraft = it },
                         label = { Text("Username") },
+                        placeholder = { Text("Enter username") },
                         prefix = { Text("@") },
                         singleLine = true,
                         enabled = !userProfile.hasUpdatedUsername,
                         supportingText = if (userProfile.hasUpdatedUsername) {
                             { Text("Username can only be changed once and has already been updated.", color = MaterialTheme.colorScheme.error) }
                         } else null,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_profile_username_input")
                     )
                     OutlinedTextField(
                         value = bioDraft,
                         onValueChange = { if (it.length <= 140) bioDraft = it },
                         label = { Text("Bio") },
+                        placeholder = { Text("Write a bio") },
                         maxLines = 3,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_profile_bio_input")
                     )
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        onUpdateLocalProfile(nameDraft, usernameDraft, bioDraft)
+                        val finalName = nameDraft.trim().ifBlank { loginDisplayName }
+                        onUpdateLocalProfile(finalName, usernameDraft, bioDraft)
                         showEditProfileDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = InstagramBlue)
+                    colors = ButtonDefaults.buttonColors(containerColor = InstagramBlue),
+                    modifier = Modifier.testTag("edit_profile_done_button")
                 ) {
                     Text("Done", color = Color.White)
                 }

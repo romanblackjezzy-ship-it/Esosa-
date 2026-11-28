@@ -386,8 +386,8 @@ fun AuthOnboardingScreen(
     var passwordInput by rememberSaveable { mutableStateOf("") }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
 
-    var fullNameInput by rememberSaveable { mutableStateOf(existingProfile.displayName) }
-    var usernameInput by rememberSaveable { mutableStateOf(existingProfile.username) }
+    var fullNameInput by rememberSaveable { mutableStateOf("") }
+    var usernameInput by rememberSaveable { mutableStateOf("") }
     var resetEmailInput by rememberSaveable { mutableStateOf(emailInput) }
 
     val signInViewModel: SignInViewModel = viewModel()
@@ -429,7 +429,7 @@ fun AuthOnboardingScreen(
             context = context,
             credentialManager = credentialManager,
             onSuccess = {
-                onAuthSuccess(pendingMetadata)
+                onAuthSuccess(PendingSignupMetadata())
             }
         )
     }
@@ -496,7 +496,17 @@ fun AuthOnboardingScreen(
         statusBanner = null
         scope.launch {
             try {
-                Firebase.auth.createUserWithEmailAndPassword(emailInput.trim(), passwordInput).await()
+                val result = Firebase.auth.createUserWithEmailAndPassword(emailInput.trim(), passwordInput).await()
+                val cleanFullName = fullNameInput.trim()
+                if (cleanFullName.isNotBlank()) {
+                    runCatching {
+                        result.user?.updateProfile(
+                            com.google.firebase.auth.UserProfileChangeRequest.Builder()
+                                .setDisplayName(cleanFullName)
+                                .build()
+                        )?.await()
+                    }
+                }
                 isEmailAuthLoading = false
                 onAuthSuccess(pendingMetadata)
             } catch (e: CancellationException) {

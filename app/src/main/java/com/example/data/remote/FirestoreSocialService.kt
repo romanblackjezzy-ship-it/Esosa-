@@ -1,6 +1,7 @@
 package com.example.data.remote
 
 import com.example.data.model.PostComment
+import com.example.data.model.PostReport
 import com.example.data.model.SocialMediaType
 import com.example.data.model.SocialPost
 import com.example.data.model.SocialStory
@@ -596,6 +597,153 @@ class FirestoreSocialService(
         }
     }
 
+    suspend fun updateAuthorMetadataAcrossPostsAndStories(
+        uid: String,
+        authorUsername: String,
+        authorDisplayName: String,
+        authorPhotoUrl: String
+    ) {
+        if (uid.isBlank()) return
+        val safeUsername = authorUsername.trim().removePrefix("@").take(40).ifBlank { "esosa_user" }
+        val safeDisplayName = authorDisplayName.trim().take(80).ifBlank { safeUsername }
+        val safePhotoUrl = authorPhotoUrl.trim().take(2000)
+
+        val postsSnap = try {
+            db.collection(POSTS_COLLECTION)
+                .whereEqualTo("authorId", uid)
+                .get()
+                .await()
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, POSTS_COLLECTION, auth)
+            throw e
+        }
+
+        val storiesSnap = try {
+            db.collection(STORIES_COLLECTION)
+                .whereEqualTo("authorId", uid)
+                .get()
+                .await()
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, STORIES_COLLECTION, auth)
+            throw e
+        }
+
+        val pendingUpdates = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any>>>()
+
+        postsSnap.documents.forEach { doc ->
+            val currentUsername = doc.getString("authorUsername").orEmpty()
+            val currentDisplayName = doc.getString("authorDisplayName").orEmpty()
+            val currentPhoto = doc.getString("authorPhotoUrl").orEmpty()
+            val updates = linkedMapOf<String, Any>()
+            if (currentUsername != safeUsername) {
+                updates["authorUsername"] = safeUsername
+            }
+            if (currentDisplayName != safeDisplayName) {
+                updates["authorDisplayName"] = safeDisplayName
+            }
+            if (safePhotoUrl.isNotBlank() && currentPhoto != safePhotoUrl) {
+                updates["authorPhotoUrl"] = safePhotoUrl
+            }
+            if (updates.isNotEmpty()) {
+                pendingUpdates += doc.reference to updates
+            }
+        }
+
+        storiesSnap.documents.forEach { doc ->
+            val currentUsername = doc.getString("authorUsername").orEmpty()
+            val currentPhoto = doc.getString("authorPhotoUrl").orEmpty()
+            val updates = linkedMapOf<String, Any>()
+            if (currentUsername != safeUsername) {
+                updates["authorUsername"] = safeUsername
+            }
+            if (safePhotoUrl.isNotBlank() && currentPhoto != safePhotoUrl) {
+                updates["authorPhotoUrl"] = safePhotoUrl
+            }
+            if (updates.isNotEmpty()) {
+                pendingUpdates += doc.reference to updates
+            }
+        }
+
+        if (pendingUpdates.isEmpty()) return
+
+        pendingUpdates.chunked(400).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { (ref, fields) ->
+                batch.update(ref, fields)
+            }
+            try {
+                batch.commit().await()
+            } catch (e: Exception) {
+                FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, POSTS_COLLECTION, auth)
+                throw e
+            }
+        }
+    }
+
+    suspend fun submitPostReport(report: PostReport) {
+        val path = "$POST_REPORTS_COLLECTION/${report.id}"
+        val payload = hashMapOf<String, Any>(
+            "postId" to report.postId,
+            "postAuthorId" to report.postAuthorId.take(128).ifBlank { "unknown" },
+            "postAuthorUsername" to report.postAuthorUsername.take(40).ifBlank { "esosa_user" },
+            "postMediaType" to if (report.postMediaType == "reel") "reel" else "photo",
+            "postCaption" to report.postCaption.take(2200),
+            "reporterUid" to report.reporterUid.take(128),
+            "reporterUsername" to report.reporterUsername.take(40).ifBlank { "esosa_user" },
+            "reason" to report.reason.trim().take(80).ifBlank { "Other" },
+            "status" to PostReport.STATUS_PENDING,
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+        if (report.postImageUrl.isNotBlank()) {
+            payload["postImageUrl"] = report.postImageUrl.take(2000)
+        }
+        val cleanDetails = report.details.trim().take(500)
+        if (cleanDetails.isNotBlank()) {
+            payload["details"] = cleanDetails
+        }
+        try {
+            db.collection(POST_REPORTS_COLLECTION).document(report.id).set(payload).await()
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, path, auth)
+            throw e
+        }
+    }
+
+    fun observePostReports(limitCount: Long = 100L): Flow<List<PostReport>> = callbackFlow {
+        val reg = db.collection(POST_REPORTS_COLLECTION)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(limitCount)
+            .addSnapshotListener { snap, err ->
+                if (err != null) {
+                    FirestoreErrorHandler.handleFirestoreError(err, OperationType.LIST, POST_REPORTS_COLLECTION, auth)
+                    close(err)
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents.orEmpty().mapNotNull(::parsePostReport)
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun updatePostReportStatus(
+        reportId: String,
+        status: String,
+        reviewedByUid: String
+    ) {
+        if (reportId.isBlank()) return
+        val path = "$POST_REPORTS_COLLECTION/$reportId"
+        val updates = hashMapOf<String, Any>(
+            "status" to status,
+            "reviewedByUid" to reviewedByUid.take(128)
+        )
+        try {
+            db.collection(POST_REPORTS_COLLECTION).document(reportId).update(updates).await()
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, path, auth)
+            throw e
+        }
+    }
+
     private fun parsePost(doc: DocumentSnapshot): SocialPost? {
         if (!doc.exists()) return null
         val authorId = doc.getString("authorId") ?: return null
@@ -725,6 +873,29 @@ class FirestoreSocialService(
         )
     }
 
+    private fun parsePostReport(doc: DocumentSnapshot): PostReport? {
+        if (!doc.exists()) return null
+        val postId = doc.getString("postId") ?: return null
+        val reporterUid = doc.getString("reporterUid") ?: return null
+        val reason = doc.getString("reason") ?: return null
+        return PostReport(
+            id = doc.id,
+            postId = postId,
+            postAuthorId = doc.getString("postAuthorId").orEmpty(),
+            postAuthorUsername = doc.getString("postAuthorUsername").orEmpty().ifBlank { "esosa_user" },
+            postMediaType = doc.getString("postMediaType").orEmpty().ifBlank { "photo" },
+            postCaption = doc.getString("postCaption").orEmpty(),
+            postImageUrl = doc.getString("postImageUrl").orEmpty(),
+            reporterUid = reporterUid,
+            reporterUsername = doc.getString("reporterUsername").orEmpty().ifBlank { "esosa_user" },
+            reason = reason,
+            details = doc.getString("details").orEmpty(),
+            status = doc.getString("status").orEmpty().ifBlank { PostReport.STATUS_PENDING },
+            createdAtMillis = FirestoreSnapshotMappers.timestampToMillis(doc.getTimestamp("createdAt", estimate)),
+            reviewedByUid = doc.getString("reviewedByUid").orEmpty()
+        )
+    }
+
     companion object {
         const val DEFAULT_POSTS_PAGE_SIZE = 15L
         private const val POSTS_COLLECTION = "posts"
@@ -735,5 +906,6 @@ class FirestoreSocialService(
         private const val SAVED_POSTS_SUBCOLLECTION = "saved_posts"
         private const val FOLLOWS_COLLECTION = "follows"
         private const val HIGHLIGHTS_COLLECTION = "highlights"
+        private const val POST_REPORTS_COLLECTION = "post_reports"
     }
 }

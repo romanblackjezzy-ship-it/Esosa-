@@ -8,6 +8,7 @@ import com.example.data.media.ImageCompressionPreset
 import com.example.data.model.MediaCropSpec
 import com.example.data.model.PostComment
 import com.example.data.model.PostFilter
+import com.example.data.model.PostReport
 import com.example.data.model.SocialMediaType
 import com.example.data.model.SocialPost
 import com.example.data.model.SocialStory
@@ -442,16 +443,97 @@ class SocialRepository(
         socialService.deleteHighlight(highlightId)
     }
 
-    private fun resolveUsername(
-        preferredUsername: String,
+    suspend fun syncAuthorProfileAcrossContent(
         displayName: String,
-        email: String?,
-        uid: String
-    ): String {
-        val candidate = preferredUsername.trim()
-            .ifBlank { displayName.trim().lowercase().replace(" ", "_") }
-            .ifBlank { email?.substringBefore('@')?.trim()?.lowercase().orEmpty() }
-            .ifBlank { "esosa_${uid.take(6)}" }
-        return candidate.replace(Regex("[^a-zA-Z0-9._]"), "_").take(32).ifBlank { "esosa_user" }
+        username: String,
+        photoUrl: String
+    ) {
+        val user = auth.currentUser ?: return
+        val uid = user.uid
+        val resolvedDisplayName = displayName.trim()
+            .ifBlank { user.displayName.orEmpty() }
+            .ifBlank { user.email?.substringBefore('@').orEmpty() }
+            .ifBlank { "Esosa Creator" }
+        val resolvedUsername = resolveUsername(
+            preferredUsername = username,
+            displayName = resolvedDisplayName,
+            email = user.email,
+            uid = uid
+        )
+        val resolvedPhotoUrl = photoUrl.trim().ifBlank { user.photoUrl?.toString().orEmpty() }
+        socialService.updateAuthorMetadataAcrossPostsAndStories(
+            uid = uid,
+            authorUsername = resolvedUsername,
+            authorDisplayName = resolvedDisplayName,
+            authorPhotoUrl = resolvedPhotoUrl
+        )
+    }
+
+    suspend fun submitPostReport(
+        post: SocialPost,
+        reason: String,
+        details: String
+    ): PostReport {
+        val user = auth.currentUser ?: throw IllegalStateException("Please sign in to report posts.")
+        val uid = user.uid
+        val profile = profilePreferences.getProfile()
+        val reporterUsername = resolveUsername(profile.username, profile.displayName, user.email, uid)
+        val reportId = "rep_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
+        val report = PostReport(
+            id = reportId,
+            postId = post.id,
+            postAuthorId = post.authorId,
+            postAuthorUsername = post.authorUsername,
+            postMediaType = post.mediaType.id,
+            postCaption = post.caption,
+            postImageUrl = post.imageUrl,
+            reporterUid = uid,
+            reporterUsername = reporterUsername,
+            reason = reason.trim().ifBlank { "Other" },
+            details = details.trim(),
+            status = PostReport.STATUS_PENDING,
+            createdAtMillis = System.currentTimeMillis()
+        )
+        socialService.submitPostReport(report)
+        return report
+    }
+
+    fun observePostReports(): Flow<List<PostReport>> = socialService.observePostReports()
+
+    suspend fun dismissPostReport(reportId: String) {
+        val uid = auth.currentUser?.uid ?: return
+        socialService.updatePostReportStatus(
+            reportId = reportId,
+            status = PostReport.STATUS_DISMISSED,
+            reviewedByUid = uid
+        )
+    }
+
+    suspend fun removeReportedPost(report: PostReport) {
+        val uid = auth.currentUser?.uid ?: return
+        runCatching {
+            socialService.deletePost(report.postId)
+        }
+        socialService.updatePostReportStatus(
+            reportId = report.id,
+            status = PostReport.STATUS_REMOVED,
+            reviewedByUid = uid
+        )
+    }
+
+    companion object {
+        fun resolveUsername(
+            preferredUsername: String,
+            displayName: String,
+            email: String?,
+            uid: String
+        ): String {
+            val candidate = preferredUsername.trim()
+                .removePrefix("@")
+                .ifBlank { displayName.trim().lowercase().replace(" ", "_") }
+                .ifBlank { email?.substringBefore('@')?.trim()?.lowercase().orEmpty() }
+                .ifBlank { "esosa_${uid.take(6)}" }
+            return candidate.replace(Regex("[^a-zA-Z0-9._]"), "_").take(32).ifBlank { "esosa_user" }
+        }
     }
 }

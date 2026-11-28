@@ -95,4 +95,44 @@ class SocialModelsTest {
         )
         assertTrue(dto.hasUpdatedUsername)
     }
+
+    @Test
+    fun `post report model and firebase display name restoration work as expected`() {
+        val pendingReport = com.example.data.model.PostReport(
+            id = "rep_1",
+            postId = "post_1",
+            postAuthorId = "uid_1",
+            postAuthorUsername = "elvis",
+            reporterUid = "uid_2",
+            reporterUsername = "sonia",
+            reason = com.example.data.model.PostReportReason.HARASSMENT.label,
+            details = "Repeated unfriendly replies",
+            status = com.example.data.model.PostReport.STATUS_PENDING
+        )
+        assertTrue(pendingReport.isPending)
+        assertFalse(
+            pendingReport.copy(status = com.example.data.model.PostReport.STATUS_REMOVED).isPending
+        )
+        assertEquals(7, com.example.data.model.PostReportReason.entries.size)
+
+        assertTrue(com.example.core.LocalProfilePreferences.isPlaceholderName("Esosa User"))
+        assertFalse(com.example.core.LocalProfilePreferences.isPlaceholderName("Elvis Agham"))
+        assertEquals(
+            "Elvis Agham",
+            com.example.core.LocalProfilePreferences.resolveFirebaseDisplayName("Elvis Agham", "elvis@example.com")
+        )
+        assertEquals(
+            "elvis.dev",
+            com.example.core.LocalProfilePreferences.resolveFirebaseDisplayName("Esosa User", "elvis.dev@example.com")
+        )
+        assertEquals(
+            "elvis_handle",
+            com.example.data.repository.SocialRepository.resolveUsername(
+                preferredUsername = "elvis_handle",
+                displayName = "Elvis Agham",
+                email = "elvis@example.com",
+                uid = "uid_123"
+            )
+        )
+    }
 }

@@ -104,7 +104,8 @@ fun InstagramHomeScreen(
     hasMorePosts: Boolean = false,
     onLoadMorePosts: () -> Unit = {},
     onHashtagClick: (String) -> Unit = {},
-    onUsernameClick: (String) -> Unit = {}
+    onUsernameClick: (String) -> Unit = {},
+    onReportPost: (SocialPost) -> Unit = {}
 ) {
     var showActivitySheet by remember { mutableStateOf(false) }
     val feedListState = rememberLazyListState()
@@ -470,7 +471,8 @@ fun InstagramHomeScreen(
                                 onToggleSave = { onToggleSave(post) },
                                 onToggleFollow = { onToggleFollow(post.authorId, post.authorUsername) },
                                 onShareToDm = { onShareToDm(post) },
-                                onDeletePost = { onDeletePost(post) }
+                                onDeletePost = { onDeletePost(post) },
+                                onReportPost = { onReportPost(post) }
                             )
                         }
 

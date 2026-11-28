@@ -33,14 +33,18 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,6 +88,9 @@ import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
 import com.example.BuildConfig
 import com.example.R
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.core.LocalProfilePreferences
 import com.example.data.model.ActiveSession
 import com.example.data.model.AppThemeMode
 import com.example.data.model.AppUpdateInfo
@@ -91,6 +98,8 @@ import com.example.data.model.ChatKind
 import com.example.data.model.ChatRoom
 import com.example.data.model.ChatWallpaper
 import com.example.data.model.InAppInstallStage
+import com.example.data.model.PostReport
+import com.example.data.model.SocialFormatters
 import com.example.data.model.StorageUsageSummary
 import com.example.data.model.UpdateErrorState
 import com.example.data.model.UserProfile
@@ -98,6 +107,8 @@ import com.example.notifications.EsosaNotificationManager
 import com.example.ui.components.StorageUsageDashboardCard
 import com.example.ui.components.TelegramAvatarCircle
 import com.example.ui.theme.telegramColors
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -140,6 +151,9 @@ fun SettingsScreen(
     storageUsageSummary: StorageUsageSummary = StorageUsageSummary(),
     isModerator: Boolean = userProfile.isModerator,
     onUpdateStorageThreshold: (Int) -> Unit = {},
+    postReports: List<PostReport> = emptyList(),
+    onDismissPostReport: (PostReport) -> Unit = {},
+    onRemoveReportedPost: (PostReport) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val telegram = MaterialTheme.telegramColors
@@ -416,6 +430,15 @@ fun SettingsScreen(
                 isModerator = isModerator,
                 onUpdateWarningThreshold = onUpdateStorageThreshold
             )
+
+            // Moderator-only Reported Posts Queue
+            if (isModerator) {
+                ReportedPostsModeratorCard(
+                    reports = postReports,
+                    onDismissReport = onDismissPostReport,
+                    onRemovePost = onRemoveReportedPost
+                )
+            }
 
             // Appearance & Chat Customization Card
             Card(
@@ -940,9 +963,21 @@ private fun EditLocalProfileDialog(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
-    var displayName by remember { mutableStateOf(initialProfile.displayName) }
-    var username by remember { mutableStateOf(initialProfile.username) }
-    var bio by remember { mutableStateOf(initialProfile.bio) }
+    val firebaseUser = Firebase.auth.currentUser
+    val loginDisplayName = remember(initialProfile.phoneOrEmail, firebaseUser) {
+        LocalProfilePreferences.resolveFirebaseDisplayName(
+            displayName = firebaseUser?.displayName,
+            email = firebaseUser?.email ?: initialProfile.phoneOrEmail.takeIf { it.contains("@") }
+        )
+    }
+    val restoredName = remember(initialProfile.displayName, loginDisplayName) {
+        initialProfile.displayName.trim()
+            .takeIf { it.isNotBlank() && !LocalProfilePreferences.isPlaceholderName(it) }
+            ?: loginDisplayName
+    }
+    var displayName by remember(initialProfile) { mutableStateOf(restoredName) }
+    var username by remember(initialProfile) { mutableStateOf(initialProfile.username) }
+    var bio by remember(initialProfile) { mutableStateOf(initialProfile.bio) }
     var currentPhotoUrl by remember { mutableStateOf(initialProfile.photoUrl) }
     var isUploadingPhoto by remember { mutableStateOf(false) }
     var pendingCaptureUri by remember { mutableStateOf<android.net.Uri?>(null) }
@@ -1090,6 +1125,22 @@ private fun EditLocalProfileDialog(
                     value = displayName,
                     onValueChange = { if (it.length <= 40) displayName = it },
                     label = { Text("Display Name") },
+                    placeholder = if (loginDisplayName.isNotBlank()) {
+                        { Text(loginDisplayName) }
+                    } else null,
+                    trailingIcon = if (loginDisplayName.isNotBlank() && displayName.trim() != loginDisplayName) {
+                        {
+                            IconButton(
+                                onClick = { displayName = loginDisplayName },
+                                modifier = Modifier.testTag("settings_restore_login_name_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Restore,
+                                    contentDescription = "Restore login name"
+                                )
+                            }
+                        }
+                    } else null,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("profile_name_input")
                 )
@@ -1097,6 +1148,7 @@ private fun EditLocalProfileDialog(
                     value = username,
                     onValueChange = { if (!initialProfile.hasUpdatedUsername && it.length <= 32) username = it.filter { ch -> !ch.isWhitespace() } },
                     label = { Text("Username") },
+                    placeholder = { Text("Enter username") },
                     prefix = { Text("@") },
                     singleLine = true,
                     enabled = !initialProfile.hasUpdatedUsername,
@@ -1109,6 +1161,7 @@ private fun EditLocalProfileDialog(
                     value = bio,
                     onValueChange = { if (it.length <= 120) bio = it },
                     label = { Text("Bio") },
+                    placeholder = { Text("Write a bio") },
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth().testTag("profile_bio_input")
                 )
@@ -1116,8 +1169,8 @@ private fun EditLocalProfileDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(displayName, username, bio) },
-                enabled = displayName.isNotBlank() && !isUploadingPhoto,
+                onClick = { onSave(displayName.trim().ifBlank { loginDisplayName }, username, bio) },
+                enabled = (displayName.isNotBlank() || loginDisplayName.isNotBlank()) && !isUploadingPhoto,
                 modifier = Modifier.testTag("save_profile_button")
             ) { Text("Save") }
         },
@@ -1125,4 +1178,239 @@ private fun EditLocalProfileDialog(
             TextButton(onClick = onDismiss, enabled = !isUploadingPhoto) { Text("Cancel") }
         }
     )
+}
+
+@Composable
+private fun ReportedPostsModeratorCard(
+    reports: List<PostReport>,
+    onDismissReport: (PostReport) -> Unit,
+    onRemovePost: (PostReport) -> Unit
+) {
+    val pendingReports = remember(reports) { reports.filter { it.isPending } }
+    val orderedReports = remember(reports) { reports.sortedByDescending { it.isPending }.take(15) }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("moderator_reported_posts_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Surface(
+                        color = if (pendingReports.isNotEmpty()) MaterialTheme.colorScheme.errorContainer
+                        else MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Flag,
+                                contentDescription = "Reported posts queue",
+                                tint = if (pendingReports.isNotEmpty()) MaterialTheme.colorScheme.onErrorContainer
+                                else MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = "Moderator Report Queue",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                        Text(
+                            text = "User-flagged posts and reasons",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Surface(
+                    color = if (pendingReports.isNotEmpty()) MaterialTheme.colorScheme.errorContainer
+                    else MaterialTheme.colorScheme.secondaryContainer,
+                    shape = CircleShape
+                ) {
+                    Text(
+                        text = "${pendingReports.size} pending",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (pendingReports.isNotEmpty()) MaterialTheme.colorScheme.onErrorContainer
+                        else MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            if (orderedReports.isEmpty()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Shield,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "No reported posts yet. Community reports with reasons appear here for moderator review.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                orderedReports.forEach { report ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reported_post_item_${report.id}")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "@${report.postAuthorUsername} · ${report.postMediaType}",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Surface(
+                                    color = when (report.status) {
+                                        PostReport.STATUS_REMOVED -> MaterialTheme.colorScheme.errorContainer
+                                        PostReport.STATUS_DISMISSED -> MaterialTheme.colorScheme.surfaceContainerHighest
+                                        else -> MaterialTheme.colorScheme.tertiaryContainer
+                                    },
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Text(
+                                        text = report.status.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = when (report.status) {
+                                            PostReport.STATUS_REMOVED -> MaterialTheme.colorScheme.onErrorContainer
+                                            PostReport.STATUS_DISMISSED -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            else -> MaterialTheme.colorScheme.onTertiaryContainer
+                                        },
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (report.postImageUrl.isNotBlank()) {
+                                    AsyncImage(
+                                        model = report.postImageUrl,
+                                        contentDescription = "Reported post media",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Reason: ${report.reason}",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                    if (report.details.isNotBlank()) {
+                                        Text(
+                                            text = "Why: \"${report.details}\"",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    Text(
+                                        text = "Post: ${report.postCaption.ifBlank { "(no caption)" }}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Reported by @${report.reporterUsername} · ${SocialFormatters.formatTimeAgo(report.createdAtMillis)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            if (report.isPending) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { onDismissReport(report) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("dismiss_report_${report.id}")
+                                    ) {
+                                        Text("Dismiss")
+                                    }
+                                    Button(
+                                        onClick = { onRemovePost(report) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.error,
+                                            contentColor = MaterialTheme.colorScheme.onError
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("remove_reported_post_${report.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteOutline,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Remove Post")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

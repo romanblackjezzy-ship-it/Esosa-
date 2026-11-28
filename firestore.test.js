@@ -960,3 +960,120 @@ test("Storage usage dashboard metrics and moderator-only warning threshold contr
   await assertFails(bobDb.collection("storage_usage").get());
   await assertFails(aliceDb.collection("storage_usage").doc("global").delete());
 });
+
+test("Username 1-time lock, author metadata sync on posts/stories, and post reporting to moderator", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Alice creates profile, updates username once (locks hasUpdatedUsername=true), then second change fails
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice Creator",
+      email: "alice@example.com",
+      username: "",
+      hasUpdatedUsername: false,
+      notificationsEnabled: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      username: "alice_real",
+      hasUpdatedUsername: true,
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      username: "alice_second",
+      hasUpdatedUsername: true,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Grant Bob moderator role
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("moderators").doc(BOB_UID).set({
+      assignedBy: "console-admin",
+    });
+  });
+
+  // Alice creates a post and story
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_sync_1").set({
+      authorId: ALICE_UID,
+      authorUsername: "alice_real",
+      authorDisplayName: "Alice Creator",
+      mediaType: "photo",
+      imageUrl: "https://firebasestorage.googleapis.com/v0/b/demo.appspot.com/o/p.jpg",
+      caption: "Hello Esosa",
+      likedByUids: [],
+      commentCount: 0,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("stories").doc("story_sync_1").set({
+      authorId: ALICE_UID,
+      authorUsername: "alice_real",
+      caption: "Story hello",
+      viewedByUids: [],
+      createdAt: now,
+    })
+  );
+
+  // Author syncs updated displayName/username across posts and stories; Bob cannot sync Alice's post
+  await assertSucceeds(
+    aliceDb.collection("posts").doc("post_sync_1").update({
+      authorUsername: "alice_real",
+      authorDisplayName: "Alice Updated Name",
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("stories").doc("story_sync_1").update({
+      authorUsername: "alice_real",
+    })
+  );
+  await assertFails(
+    bobDb.collection("posts").doc("post_sync_1").update({
+      authorDisplayName: "Hijacked Name",
+    })
+  );
+
+  // Alice reports a post with reason & details; Alice cannot list all reports or self-review, Moderator Bob can
+  await assertSucceeds(
+    aliceDb.collection("post_reports").doc("report_1").set({
+      postId: "post_sync_1",
+      postAuthorId: ALICE_UID,
+      postAuthorUsername: "alice_real",
+      postMediaType: "photo",
+      postCaption: "Hello Esosa",
+      reporterUid: ALICE_UID,
+      reporterUsername: "alice_real",
+      reason: "Spam or misleading",
+      details: "Duplicate promo post",
+      status: "pending",
+      createdAt: new Date(Date.now() - 800),
+    })
+  );
+  await assertFails(aliceDb.collection("post_reports").get());
+  await assertFails(
+    aliceDb.collection("post_reports").doc("report_1").update({
+      status: "dismissed",
+      reviewedByUid: ALICE_UID,
+    })
+  );
+  await assertSucceeds(bobDb.collection("post_reports").get());
+  await assertSucceeds(
+    bobDb.collection("post_reports").doc("report_1").update({
+      status: "removed",
+      reviewedByUid: BOB_UID,
+    })
+  );
+  // Moderator Bob can delete the reported post
+  await assertSucceeds(bobDb.collection("posts").doc("post_sync_1").delete());
+});
+

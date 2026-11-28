@@ -35,36 +35,65 @@ class LocalProfilePreferences(context: Context) {
         authMethod: String = "google"
     ) {
         val current = readProfile()
-        val resolvedName = current.displayName.takeIf { it.isNotBlank() && current.userId == uid }
-            ?: displayName?.takeIf { it.isNotBlank() }?.take(60)
-            ?: email?.substringBefore('@')?.takeIf { it.isNotBlank() }?.take(60)
-            ?: DEFAULT_NAME
-        val resolvedEmail = email?.takeIf { it.isNotBlank() }?.take(120) ?: current.phoneOrEmail
-        prefs.edit()
+        val isSameUser = current.userId == uid
+        val realFirebaseName = resolveFirebaseDisplayName(displayName, email)
+        val existingValidName = current.displayName
+            .takeIf { isSameUser && it.isNotBlank() && !isPlaceholderName(it) }
+        val resolvedName = existingValidName ?: realFirebaseName
+        val resolvedEmail = email?.takeIf { it.isNotBlank() }?.take(120)
+            ?: if (isSameUser) current.phoneOrEmail else ""
+
+        val editor = prefs.edit()
             .putString(KEY_USER_ID, uid)
             .putBoolean(KEY_IS_AUTHENTICATED, true)
             .putString(KEY_AUTH_METHOD, authMethod)
             .putString(KEY_DISPLAY_NAME, resolvedName)
             .putString(KEY_PHONE_OR_EMAIL, resolvedEmail)
             .putString(KEY_PHOTO_URL, photoUrl.orEmpty())
-            .apply()
+
+        if (!isSameUser) {
+            editor.putString(KEY_USERNAME, DEFAULT_USERNAME)
+                .putString(KEY_BIO, DEFAULT_BIO)
+                .putBoolean(KEY_HAS_UPDATED_USERNAME, false)
+                .remove(KEY_USER_ROLE)
+        }
+        editor.apply()
         _profileFlow.value = readProfile()
     }
 
-    fun applyRemoteProfile(dto: FirestoreUserProfileDto) {
+    fun applyRemoteProfile(
+        dto: FirestoreUserProfileDto,
+        fallbackDisplayName: String? = null
+    ) {
         val current = readProfile()
+        val isNewUser = current.userId != dto.userId
+        val fallbackClean = fallbackDisplayName?.trim()?.takeIf { it.isNotBlank() }?.take(60)
+        val resolvedDisplayName = dto.displayName.trim()
+            .takeIf { it.isNotBlank() && !isPlaceholderName(it) }
+            ?: fallbackClean
+            ?: dto.email.substringBefore('@').trim().takeIf { it.isNotBlank() }?.take(60)
+            ?: current.displayName.takeIf { !isNewUser && it.isNotBlank() && !isPlaceholderName(it) }
+            ?: DEFAULT_NAME
+
         val editor = prefs.edit()
             .putString(KEY_USER_ID, dto.userId)
             .putBoolean(KEY_IS_AUTHENTICATED, true)
-            .putString(KEY_DISPLAY_NAME, dto.displayName.take(60))
+            .putString(KEY_DISPLAY_NAME, resolvedDisplayName)
             .putBoolean(KEY_NOTIFICATIONS_ENABLED, dto.notificationsEnabled)
         if (!dto.photoUrl.isNullOrBlank()) {
             editor.putString(KEY_PHOTO_URL, dto.photoUrl)
+        } else if (isNewUser) {
+            editor.putString(KEY_PHOTO_URL, "")
         }
         val contact = dto.phoneNumber?.takeIf { it.isNotBlank() }
             ?: dto.email.takeIf { it.isNotBlank() }
         if (contact != null) {
             editor.putString(KEY_PHONE_OR_EMAIL, contact.take(120))
+        }
+        if (isNewUser) {
+            editor.putString(KEY_USERNAME, DEFAULT_USERNAME)
+                .putString(KEY_BIO, DEFAULT_BIO)
+                .putBoolean(KEY_HAS_UPDATED_USERNAME, false)
         }
         dto.username?.let { editor.putString(KEY_USERNAME, sanitizeUsername(it)) }
         dto.bio?.let { editor.putString(KEY_BIO, it.take(140)) }
@@ -76,7 +105,7 @@ class LocalProfilePreferences(context: Context) {
         if (dto.hasUpdatedUsername) {
             editor.putBoolean(KEY_HAS_UPDATED_USERNAME, true)
         }
-        if (current.userId != dto.userId && current.twoStepPinEnabled) {
+        if (isNewUser && current.twoStepPinEnabled) {
             editor.putBoolean(KEY_TWO_STEP_ENABLED, false).putString(KEY_TWO_STEP_PIN, "")
         }
         editor.apply()
@@ -102,7 +131,7 @@ class LocalProfilePreferences(context: Context) {
             .putString(KEY_USERNAME, cleanUsername)
             .putString(KEY_BIO, cleanBio)
             .putString(KEY_AVATAR_KEY, avatarKey.ifBlank { "default" })
-            .putBoolean(KEY_HAS_UPDATED_USERNAME, false)
+            .putBoolean(KEY_HAS_UPDATED_USERNAME, cleanUsername.isNotBlank())
             .apply()
         _profileFlow.value = readProfile()
     }
@@ -121,6 +150,14 @@ class LocalProfilePreferences(context: Context) {
             .putBoolean(KEY_IS_AUTHENTICATED, false)
             .remove(KEY_USER_ID)
             .remove(KEY_USER_ROLE)
+            .remove(KEY_DISPLAY_NAME)
+            .remove(KEY_USERNAME)
+            .remove(KEY_BIO)
+            .remove(KEY_PHOTO_URL)
+            .remove(KEY_PHONE_OR_EMAIL)
+            .remove(KEY_HAS_UPDATED_USERNAME)
+            .remove(KEY_TWO_STEP_ENABLED)
+            .remove(KEY_TWO_STEP_PIN)
             .apply()
         _profileFlow.value = readProfile()
     }
@@ -135,8 +172,11 @@ class LocalProfilePreferences(context: Context) {
         _profileFlow.value = readProfile()
     }
 
-    fun updateDisplayName(name: String) {
-        val cleaned = name.trim().ifBlank { DEFAULT_NAME }.take(60)
+    fun updateDisplayName(name: String, fallbackName: String = DEFAULT_NAME) {
+        val cleaned = name.trim()
+            .ifBlank { fallbackName.trim() }
+            .ifBlank { DEFAULT_NAME }
+            .take(60)
         prefs.edit().putString(KEY_DISPLAY_NAME, cleaned).apply()
         _profileFlow.value = readProfile()
     }
@@ -145,6 +185,9 @@ class LocalProfilePreferences(context: Context) {
         val current = readProfile()
         val cleaned = sanitizeUsername(username)
         if (current.hasUpdatedUsername && cleaned != current.username) {
+            return
+        }
+        if (!current.hasUpdatedUsername && cleaned.isBlank()) {
             return
         }
         val updatedOnce = current.hasUpdatedUsername || (cleaned != current.username && cleaned.isNotBlank())
@@ -356,5 +399,19 @@ class LocalProfilePreferences(context: Context) {
         private const val DEFAULT_NAME = ""
         private const val DEFAULT_USERNAME = ""
         private const val DEFAULT_BIO = ""
+
+        fun isPlaceholderName(name: String?): Boolean {
+            val clean = name?.trim().orEmpty()
+            return clean.isBlank() ||
+                clean.equals("Esosa User", ignoreCase = true) ||
+                clean.equals("Esosa Creator", ignoreCase = true) ||
+                clean.equals("local_me", ignoreCase = true)
+        }
+
+        fun resolveFirebaseDisplayName(displayName: String?, email: String?): String {
+            return displayName?.trim()?.takeIf { it.isNotBlank() && !isPlaceholderName(it) }?.take(60)
+                ?: email?.substringBefore('@')?.trim()?.takeIf { it.isNotBlank() }?.take(60)
+                ?: DEFAULT_NAME
+        }
     }
 }
