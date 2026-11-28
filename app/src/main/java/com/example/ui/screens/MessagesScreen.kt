@@ -184,6 +184,7 @@ fun MessagesScreen(
     onDeleteRoomMessage: ((String, RoomMessage) -> Unit)? = null,
     onDeleteRoom: (ChatRoom) -> Unit,
     onClearError: () -> Unit,
+    onUsernameClick: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showInspector by rememberSaveable { mutableStateOf(false) }
@@ -278,6 +279,7 @@ fun MessagesScreen(
                         onToggleMute = { onToggleMuteRoom(activeRoom.id) },
                         onDeleteRoom = { onDeleteRoom(activeRoom) },
                         onClearError = onClearError,
+                        onUsernameClick = onUsernameClick,
                         modifier = Modifier.weight(1f)
                     )
 
@@ -391,6 +393,7 @@ fun MessagesScreen(
                     onToggleMute = { activeRoom?.let { onToggleMuteRoom(it.id) } },
                     onDeleteRoom = { activeRoom?.let { onDeleteRoom(it) } },
                     onClearError = onClearError,
+                    onUsernameClick = onUsernameClick,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {

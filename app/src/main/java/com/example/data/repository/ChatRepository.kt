@@ -259,8 +259,9 @@ class ChatRepository(
         phoneNumber: String = ""
     ): Result<Unit> {
         val current = profilePreferences.getProfile()
+        val finalUsername = if (current.hasUpdatedUsername) current.username else username
         profilePreferences.updateDisplayName(displayName)
-        profilePreferences.updateUsername(username)
+        profilePreferences.updateUsername(finalUsername)
         profilePreferences.updateBio(bio)
         profilePreferences.updateAvatarKey(avatarKey)
         val uid = currentUserId()
@@ -269,10 +270,11 @@ class ChatRepository(
         }
         val fields = linkedMapOf<String, Any?>(
             "displayName" to displayName.trim().ifBlank { current.displayName }.take(80),
-            "username" to username.trim().removePrefix("@").take(40),
+            "username" to finalUsername.trim().removePrefix("@").take(40),
             "bio" to bio.trim().take(200),
             "avatarKey" to avatarKey.ifBlank { "default" }.take(64),
-            "phoneNumber" to phoneNumber.trim().takeIf { it.isNotBlank() }?.take(40)
+            "phoneNumber" to phoneNumber.trim().takeIf { it.isNotBlank() }?.take(40),
+            "hasUpdatedUsername" to current.hasUpdatedUsername
         )
         return runFirestoreWrite { syncService.updateUserProfileFields(uid, fields) }
     }
@@ -286,20 +288,25 @@ class ChatRepository(
     }
 
     suspend fun updateLocalProfile(displayName: String, username: String, bio: String): Result<Unit> {
+        val current = profilePreferences.getProfile()
+        val finalUsername = if (current.hasUpdatedUsername) current.username else username
         profilePreferences.updateDisplayName(displayName)
-        profilePreferences.updateUsername(username)
+        profilePreferences.updateUsername(finalUsername)
         profilePreferences.updateBio(bio)
         val uid = currentUserId()
         if (uid == LocalProfilePreferences.LOCAL_USER_ID || syncService == null) {
             return Result.success(Unit)
         }
+        val isFirstTimeUpdatingUsername = !current.hasUpdatedUsername && finalUsername != current.username && finalUsername.isNotBlank()
+        val updatedHasUpdatedUsername = current.hasUpdatedUsername || isFirstTimeUpdatingUsername
         return runFirestoreWrite {
             syncService.updateUserProfileFields(
                 uid = uid,
                 fields = mapOf(
                     "displayName" to displayName.trim().take(80),
-                    "username" to username.trim().removePrefix("@").take(40),
-                    "bio" to bio.trim().take(200)
+                    "username" to finalUsername.trim().removePrefix("@").take(40),
+                    "bio" to bio.trim().take(200),
+                    "hasUpdatedUsername" to updatedHasUpdatedUsername
                 )
             )
         }

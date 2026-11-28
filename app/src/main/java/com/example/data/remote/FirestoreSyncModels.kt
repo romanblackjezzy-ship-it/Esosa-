@@ -24,6 +24,7 @@ data class FirestoreUserProfileDto(
     val language: String? = null,
     val notificationsEnabled: Boolean = true,
     val role: String? = null,
+    val hasUpdatedUsername: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -112,6 +113,7 @@ internal object FirestoreSnapshotMappers {
             language = doc.getString("language"),
             notificationsEnabled = doc.getBoolean("notificationsEnabled") ?: true,
             role = doc.getString("role"),
+            hasUpdatedUsername = doc.getBoolean("hasUpdatedUsername") ?: false,
             createdAt = doc.getTimestamp("createdAt", estimate),
             updatedAt = doc.getTimestamp("updatedAt", estimate)
         )

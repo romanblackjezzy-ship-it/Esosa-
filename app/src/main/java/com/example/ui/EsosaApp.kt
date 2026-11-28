@@ -504,6 +504,7 @@ private fun EsosaSocialShell(
     var selectedTab by rememberSaveable { mutableStateOf(EsosaTab.HOME) }
     var createFormat by rememberSaveable { mutableStateOf(CreateFormat.POST) }
     var secondaryRoute by rememberSaveable { mutableStateOf<EsosaSecondaryRoute?>(null) }
+    var viewingProfileHandle by rememberSaveable { mutableStateOf<String?>(null) }
 
     var activeCommentsPost by remember { mutableStateOf<SocialPost?>(null) }
     var activeDetailPost by remember { mutableStateOf<SocialPost?>(null) }
@@ -715,12 +716,37 @@ private fun EsosaSocialShell(
         roomsViewModel.setOnMessagesScreen(secondaryRoute == EsosaSecondaryRoute.MESSAGES)
     }
 
-    if (secondaryRoute != null) {
+    if (viewingProfileHandle != null) {
+        BackHandler {
+            viewingProfileHandle = null
+        }
+    } else if (secondaryRoute != null) {
         BackHandler {
             if (secondaryRoute == EsosaSecondaryRoute.MESSAGES && selectedRoomId != null) {
                 roomsViewModel.openRoom(null)
             } else {
                 secondaryRoute = null
+            }
+        }
+    }
+
+    val navigateToProfile: (String) -> Unit = { rawHandleOrName ->
+        val clean = rawHandleOrName.trim().removePrefix("@")
+        if (clean.isNotBlank()) {
+            val currentHandle = userProfile.username.trim().removePrefix("@")
+            val currentDisplay = userProfile.displayName.trim()
+            if (clean.equals(currentHandle, ignoreCase = true) || clean.equals(currentDisplay, ignoreCase = true)) {
+                viewingProfileHandle = null
+                secondaryRoute = null
+                activeCommentsPost = null
+                activeDetailPost = null
+                activeTopicFilter = null
+                selectedTab = EsosaTab.PROFILE
+            } else {
+                viewingProfileHandle = clean
+                activeCommentsPost = null
+                activeDetailPost = null
+                activeTopicFilter = null
             }
         }
     }
@@ -742,10 +768,11 @@ private fun EsosaSocialShell(
                     if (!useRail && secondaryRoute == null && selectedTab != EsosaTab.CREATE) {
                         EsosaInstagramBottomBar(
                             selectedTab = selectedTab,
-                            isDarkBar = selectedTab == EsosaTab.REELS,
+                            isDarkBar = selectedTab == EsosaTab.REELS && viewingProfileHandle == null,
                             userProfile = userProfile,
                             currentUid = socialViewModel.currentUserId,
                             onSelectTab = { tab ->
+                                viewingProfileHandle = null
                                 if (tab == EsosaTab.CREATE) {
                                     createFormat = CreateFormat.POST
                                 }
@@ -821,6 +848,7 @@ private fun EsosaSocialShell(
                                     NavigationRailItem(
                                         selected = isSelected,
                                         onClick = {
+                                            viewingProfileHandle = null
                                             if (tab == EsosaTab.CREATE) createFormat = CreateFormat.POST
                                             selectedTab = tab
                                         },
@@ -837,7 +865,73 @@ private fun EsosaSocialShell(
                             }
                         }
 
-                        when (secondaryRoute) {
+                        if (viewingProfileHandle != null) {
+                            val targetHandle = viewingProfileHandle.orEmpty()
+                            InstagramProfileScreen(
+                                currentUid = socialViewModel.currentUserId,
+                                userProfile = userProfile,
+                                postsState = postsState,
+                                savedPostIds = savedPostIds,
+                                followEdges = followEdges,
+                                stories = socialStories,
+                                archivedStories = archivedStories,
+                                highlights = userHighlights,
+                                viewingUsername = targetHandle,
+                                onBack = { viewingProfileHandle = null },
+                                onToggleFollow = { uid, username -> socialViewModel.toggleFollow(uid, username) },
+                                onMessageUser = { targetUid, targetUserHandle ->
+                                    viewingProfileHandle = null
+                                    val cleanTarget = targetUserHandle.trim().removePrefix("@")
+                                    val existingRoom = allRooms.firstOrNull { room ->
+                                        room.chatKind == com.example.data.model.ChatKind.DIRECT &&
+                                            (room.title.trim().removePrefix("@").equals(cleanTarget, ignoreCase = true) ||
+                                             room.handle.trim().removePrefix("@").equals(cleanTarget, ignoreCase = true) ||
+                                             room.memberNames.any { it.trim().removePrefix("@").equals(cleanTarget, ignoreCase = true) })
+                                    }
+                                    if (existingRoom != null) {
+                                        roomsViewModel.openRoom(existingRoom.id)
+                                        secondaryRoute = EsosaSecondaryRoute.MESSAGES
+                                    } else {
+                                        roomsViewModel.createRoom(
+                                            title = cleanTarget,
+                                            topic = "",
+                                            chatKind = com.example.data.model.ChatKind.DIRECT,
+                                            initialMembers = listOf(cleanTarget),
+                                            selectOnCreate = true
+                                        ) { createdRoomId ->
+                                            roomsViewModel.openRoom(createdRoomId)
+                                            secondaryRoute = EsosaSecondaryRoute.MESSAGES
+                                        }
+                                    }
+                                },
+                                onOpenCreate = {
+                                    viewingProfileHandle = null
+                                    createFormat = CreateFormat.POST
+                                    selectedTab = EsosaTab.CREATE
+                                },
+                                onSelectPost = { activeDetailPost = it },
+                                onOpenMessages = {
+                                    viewingProfileHandle = null
+                                    secondaryRoute = EsosaSecondaryRoute.MESSAGES
+                                },
+                                onOpenCalls = {
+                                    viewingProfileHandle = null
+                                    secondaryRoute = EsosaSecondaryRoute.CALLS
+                                },
+                                onOpenSettings = {
+                                    viewingProfileHandle = null
+                                    secondaryRoute = EsosaSecondaryRoute.SETTINGS
+                                },
+                                onUpdateLocalProfile = { name, username, bio ->
+                                    roomsViewModel.updateLocalProfile(name, username, bio)
+                                },
+                                onUpdateProfilePhoto = { bytes, onDone ->
+                                    roomsViewModel.updateProfilePhoto(bytes, onDone)
+                                },
+                                onSignOut = onSignOut,
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else when (secondaryRoute) {
                             EsosaSecondaryRoute.MESSAGES -> Column(modifier = Modifier.weight(1f)) {
                                 if (selectedRoomId == null) {
                                     SecondaryOverlayHeader(
@@ -940,6 +1034,7 @@ private fun EsosaSocialShell(
                                     },
                                     onDeleteRoom = { room -> roomsViewModel.deleteRoom(room) },
                                     onClearError = { roomsViewModel.clearActionError() },
+                                    onUsernameClick = navigateToProfile,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -1049,9 +1144,7 @@ private fun EsosaSocialShell(
                                     onHashtagClick = { tag ->
                                         activeTopicFilter = SocialTopicSelection.Hashtag(tag)
                                     },
-                                    onUsernameClick = { handle ->
-                                        activeTopicFilter = SocialTopicSelection.Username(handle)
-                                    },
+                                    onUsernameClick = navigateToProfile,
                                     onOpenDirectMessages = { secondaryRoute = EsosaSecondaryRoute.MESSAGES },
                                     onAddStoryClick = {
                                         createFormat = CreateFormat.STORY
@@ -1084,6 +1177,7 @@ private fun EsosaSocialShell(
                                     externalQuery = pendingExploreQuery,
                                     onExternalQueryConsumed = { pendingExploreQuery = null },
                                     onSelectPost = { activeDetailPost = it },
+                                    onUsernameClick = navigateToProfile,
                                     onToggleFollow = { uid, username -> socialViewModel.toggleFollow(uid, username) },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -1147,6 +1241,7 @@ private fun EsosaSocialShell(
                                     postsState = postsState,
                                     savedPostIds = savedPostIds,
                                     followEdges = followEdges,
+                                    onUsernameClick = navigateToProfile,
                                     onCreateReel = {
                                         createFormat = CreateFormat.REEL
                                         selectedTab = EsosaTab.CREATE
@@ -1365,7 +1460,7 @@ private fun EsosaSocialShell(
                 },
                 onUsernameClick = { handle ->
                     activeDetailPost = null
-                    activeTopicFilter = SocialTopicSelection.Username(handle)
+                    navigateToProfile(handle)
                 },
                 onDismiss = { activeDetailPost = null },
                 onToggleLike = { socialViewModel.toggleLike(freshPost) },
@@ -1401,6 +1496,10 @@ private fun EsosaSocialShell(
                     activeTopicFilter = null
                     pendingExploreQuery = queryText
                     selectedTab = EsosaTab.EXPLORE
+                },
+                onViewProfile = { handle ->
+                    activeTopicFilter = null
+                    navigateToProfile(handle)
                 }
             )
         }
@@ -1417,6 +1516,10 @@ private fun EsosaSocialShell(
                 currentUsername = userProfile.username.ifBlank { userProfile.displayName },
                 currentUserPhotoUrl = userProfile.photoUrl,
                 onDismiss = { activeCommentsPost = null },
+                onUsernameClick = { handle ->
+                    activeCommentsPost = null
+                    navigateToProfile(handle)
+                },
                 onSendComment = { txt -> socialViewModel.addComment(freshPost, txt) },
                 onDeleteComment = { comment ->
                     socialViewModel.deleteComment(freshPost.id, comment.id)
@@ -1738,7 +1841,8 @@ private fun SocialTopicOrUserSheet(
     onDismiss: () -> Unit,
     onSelectPost: (SocialPost) -> Unit,
     onToggleFollow: (String, String) -> Unit,
-    onOpenInExplore: (String) -> Unit
+    onOpenInExplore: (String) -> Unit,
+    onViewProfile: ((String) -> Unit)? = null
 ) {
     val cleanQuery = when (selection) {
         is SocialTopicSelection.Hashtag -> "#${selection.tag.removePrefix("#")}"
@@ -1801,10 +1905,15 @@ private fun SocialTopicOrUserSheet(
                             displayName = matchedAuthor.authorDisplayName,
                             photoUrl = matchedAuthor.authorPhotoUrl,
                             seedKey = matchedAuthor.authorId,
-                            size = 44.dp
+                            size = 44.dp,
+                            modifier = Modifier.clickable { onViewProfile?.invoke(matchedAuthor.authorUsername) }
                         )
                     }
-                    Column {
+                    Column(
+                        modifier = Modifier.clickable(enabled = matchedAuthor != null) {
+                            matchedAuthor?.let { onViewProfile?.invoke(it.authorUsername) }
+                        }
+                    ) {
                         Text(
                             text = cleanQuery,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),

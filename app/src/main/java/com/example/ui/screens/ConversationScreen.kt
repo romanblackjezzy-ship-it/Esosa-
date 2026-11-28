@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,6 +51,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -59,6 +61,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -161,6 +164,7 @@ fun ConversationScreen(
     onToggleMute: () -> Unit = {},
     onDeleteRoom: () -> Unit,
     onClearError: () -> Unit,
+    onUsernameClick: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -850,6 +854,54 @@ fun ConversationScreen(
                                             ),
                                             verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
+                                            if (room?.chatKind == ChatKind.DIRECT && room != null) {
+                                                item(key = "instagram_profile_header") {
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(vertical = 24.dp, horizontal = 16.dp),
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        TelegramAvatarCircle(
+                                                            title = room.title,
+                                                            seedKey = room.id,
+                                                            chatKind = room.chatKind,
+                                                            avatarKey = room.avatarKey,
+                                                            isOnline = room.isOnline,
+                                                            size = 88.dp,
+                                                            modifier = Modifier.clickable { onUsernameClick(room.handle.ifBlank { room.title }) }
+                                                        )
+                                                        Text(
+                                                            text = room.title,
+                                                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                                            textAlign = TextAlign.Center,
+                                                            modifier = Modifier.clickable { onUsernameClick(room.handle.ifBlank { room.title }) }
+                                                        )
+                                                        Text(
+                                                            text = room.handle.ifBlank { "@${room.title.lowercase().replace(" ", "_")}" },
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                        Text(
+                                                            text = "You've followed this Instagram account on Esosa",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            textAlign = TextAlign.Center
+                                                        )
+                                                        Spacer(Modifier.height(4.dp))
+                                                        OutlinedButton(
+                                                            onClick = { onUsernameClick(room.handle.ifBlank { room.title }) },
+                                                            shape = RoundedCornerShape(8.dp),
+                                                            modifier = Modifier.testTag("view_profile_button")
+                                                        ) {
+                                                            Text("View profile", fontWeight = FontWeight.SemiBold)
+                                                        }
+                                                        Spacer(Modifier.height(16.dp))
+                                                    }
+                                                }
+                                            }
+
                                             itemsIndexed(
                                                 items = messagesList,
                                                 key = { _, it -> it.id },
@@ -908,7 +960,8 @@ fun ConversationScreen(
                                                         },
                                                         onOpenFullScreenPhoto = { fullScreenPhotoMessage = it },
                                                         onOpenComments = { commentsPost = msg },
-                                                        onDelete = { onDeleteMessage(msg) }
+                                                        onDelete = { onDeleteMessage(msg) },
+                                                        onUsernameClick = onUsernameClick
                                                     )
                                                 }
                                             }

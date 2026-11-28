@@ -1030,7 +1030,8 @@ fun InstagramCommentsSheet(
     currentUserPhotoUrl: String,
     onDismiss: () -> Unit,
     onSendComment: (String) -> Unit,
-    onDeleteComment: (PostComment) -> Unit
+    onDeleteComment: (PostComment) -> Unit,
+    onUsernameClick: (String) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var draft by remember { mutableStateOf("") }
@@ -1076,7 +1077,11 @@ fun InstagramCommentsSheet(
                                 displayName = post.authorDisplayName,
                                 photoUrl = post.authorPhotoUrl,
                                 seedKey = post.authorId,
-                                size = 34.dp
+                                size = 34.dp,
+                                onClick = {
+                                    onUsernameClick(post.authorUsername)
+                                    onDismiss()
+                                }
                             )
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -1138,7 +1143,11 @@ fun InstagramCommentsSheet(
                                 displayName = comment.authorUsername,
                                 photoUrl = comment.authorPhotoUrl,
                                 seedKey = comment.authorId,
-                                size = 34.dp
+                                size = 34.dp,
+                                onClick = {
+                                    onUsernameClick(comment.authorUsername)
+                                    onDismiss()
+                                }
                             )
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -1152,7 +1161,11 @@ fun InstagramCommentsSheet(
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 13.sp
                                         ),
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.clickable {
+                                            onUsernameClick(comment.authorUsername)
+                                            onDismiss()
+                                        }
                                     )
                                     Text(
                                         text = SocialFormatters.formatShortTime(comment.createdAtMillis),

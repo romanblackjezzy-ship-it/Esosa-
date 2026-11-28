@@ -1097,10 +1097,14 @@ private fun EditLocalProfileDialog(
                 )
                 OutlinedTextField(
                     value = username,
-                    onValueChange = { if (it.length <= 32) username = it.filter { ch -> !ch.isWhitespace() } },
+                    onValueChange = { if (!initialProfile.hasUpdatedUsername && it.length <= 32) username = it.filter { ch -> !ch.isWhitespace() } },
                     label = { Text("Username") },
                     prefix = { Text("@") },
                     singleLine = true,
+                    enabled = !initialProfile.hasUpdatedUsername,
+                    supportingText = if (initialProfile.hasUpdatedUsername) {
+                        { Text("Username can only be changed once and has already been updated.", color = MaterialTheme.colorScheme.error) }
+                    } else null,
                     modifier = Modifier.fillMaxWidth().testTag("profile_username_input")
                 )
                 OutlinedTextField(

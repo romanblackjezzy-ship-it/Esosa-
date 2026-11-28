@@ -134,6 +134,7 @@ fun ConversationMessageBubble(
     onOpenFullScreenPhoto: (RoomMessage) -> Unit,
     onOpenComments: () -> Unit,
     onDelete: () -> Unit,
+    onUsernameClick: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val telegram = MaterialTheme.telegramColors
@@ -246,7 +247,10 @@ fun ConversationMessageBubble(
                             text = message.senderName,
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(bottom = 2.dp)
+                            modifier = Modifier
+                                .padding(bottom = 2.dp)
+                                .clickable { onUsernameClick(message.senderName) }
+                                .testTag("bubble_author_name_${message.id}")
                         )
                     }
 

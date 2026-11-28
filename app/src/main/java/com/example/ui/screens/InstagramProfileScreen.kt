@@ -107,6 +107,9 @@ import com.example.ui.theme.TelegramAvatarPairs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Share
 import java.io.File
 import kotlin.math.abs
 
@@ -142,7 +145,11 @@ fun InstagramProfileScreen(
     onOpenHighlight: (StoryHighlight) -> Unit = {},
     onOpenStory: (SocialStory) -> Unit = {},
     onOpenArchivedStory: (SocialStory) -> Unit = onOpenStory,
-    onAddStoryClick: () -> Unit = {}
+    onAddStoryClick: () -> Unit = {},
+    viewingUsername: String? = null,
+    onBack: (() -> Unit)? = null,
+    onToggleFollow: ((String, String) -> Unit)? = null,
+    onMessageUser: ((String, String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -228,40 +235,92 @@ fun InstagramProfileScreen(
         }
     }
 
+    val isCurrentUser = remember(viewingUsername, userProfile.username) {
+        viewingUsername.isNullOrBlank() ||
+            viewingUsername.trim().removePrefix("@").equals(userProfile.username.trim().removePrefix("@"), ignoreCase = true)
+    }
+
+    if (!isCurrentUser) {
+        BackHandler { onBack?.invoke() }
+    }
+
     val handleLabel = userProfile.username.ifBlank {
         userProfile.displayName.lowercase().replace(" ", "_").ifBlank { "esosa_user" }
     }
-    val myLatestStory = remember(stories, currentUid) {
-        stories.firstOrNull { it.authorId == currentUid && it.isActiveStory() }
+    val targetHandle = remember(viewingUsername, handleLabel) {
+        if (!viewingUsername.isNullOrBlank()) viewingUsername.trim().removePrefix("@")
+        else handleLabel.trim().removePrefix("@")
     }
 
     val allPosts = (postsState as? UiState.Success)?.data.orEmpty()
-    val myPosts = remember(allPosts, currentUid) { allPosts.filter { it.authorId == currentUid } }
-    val myReels = remember(myPosts) { myPosts.filter { it.mediaType == SocialMediaType.REEL } }
-    val taggedPosts = remember(allPosts, handleLabel) {
-        val cleanHandle = handleLabel.trim().removePrefix("@")
+    val authorSamplePost = remember(allPosts, targetHandle) {
+        allPosts.firstOrNull { it.authorUsername.trim().removePrefix("@").equals(targetHandle, ignoreCase = true) }
+    }
+    val effectiveUid = if (isCurrentUser) currentUid else (authorSamplePost?.authorId ?: "user_$targetHandle")
+    val effectiveDisplayName = if (isCurrentUser) {
+        userProfile.displayName.ifBlank { handleLabel }
+    } else {
+        authorSamplePost?.authorDisplayName?.ifBlank { targetHandle } ?: targetHandle
+    }
+    val effectivePhotoUrl = if (isCurrentUser) userProfile.photoUrl else (authorSamplePost?.authorPhotoUrl ?: "")
+    val effectiveBio = if (isCurrentUser) userProfile.bio else "Welcome to my official profile on Esosa."
+    val effectiveHandleLabel = if (isCurrentUser) handleLabel else "@$targetHandle"
+
+    val profilePosts = remember(allPosts, effectiveUid, targetHandle, isCurrentUser, currentUid) {
+        if (isCurrentUser) allPosts.filter { it.authorId == currentUid }
+        else allPosts.filter {
+            it.authorUsername.trim().removePrefix("@").equals(targetHandle, ignoreCase = true) ||
+                (effectiveUid.isNotBlank() && it.authorId == effectiveUid)
+        }
+    }
+    val profileReels = remember(profilePosts) { profilePosts.filter { it.mediaType == SocialMediaType.REEL } }
+    val profileTaggedPosts = remember(allPosts, targetHandle, handleLabel, isCurrentUser) {
+        val checkHandle = if (isCurrentUser) handleLabel.trim().removePrefix("@") else targetHandle
         allPosts.filter { post ->
-            cleanHandle.isNotBlank() && post.taggedUsernames.any { tag ->
-                tag.trim().removePrefix("@").equals(cleanHandle, ignoreCase = true)
+            checkHandle.isNotBlank() && post.taggedUsernames.any { tag ->
+                tag.trim().removePrefix("@").equals(checkHandle, ignoreCase = true)
             }
         }
     }
     val savedPosts = remember(allPosts, savedPostIds) { allPosts.filter { savedPostIds.contains(it.id) } }
 
     val displayedPosts = when (activeGridTab) {
-        ProfileGridTab.POSTS -> myPosts
-        ProfileGridTab.REELS -> myReels
-        ProfileGridTab.TAGGED -> taggedPosts
+        ProfileGridTab.POSTS -> profilePosts
+        ProfileGridTab.REELS -> profileReels
+        ProfileGridTab.TAGGED -> profileTaggedPosts
         ProfileGridTab.ARCHIVE -> emptyList()
     }
     val chunkedRows = remember(displayedPosts) { displayedPosts.chunked(3) }
     val chunkedArchiveRows = remember(archivedStories) { archivedStories.chunked(3) }
 
+    val isFollowingTarget = remember(followEdges, currentUid, effectiveUid, targetHandle, isCurrentUser) {
+        if (isCurrentUser) false
+        else followEdges.any {
+            it.followerId == currentUid &&
+                (it.targetUid == effectiveUid || it.targetUsername.trim().removePrefix("@").equals(targetHandle, ignoreCase = true))
+        }
+    }
+    val targetFollowersCount = remember(followEdges, effectiveUid, targetHandle, profilePosts.size) {
+        val count = followEdges.count {
+            it.targetUid == effectiveUid || it.targetUsername.trim().removePrefix("@").equals(targetHandle, ignoreCase = true)
+        }
+        if (count > 0) count else if (profilePosts.isNotEmpty()) 1 else 0
+    }
+    val targetFollowingCount = remember(followEdges, effectiveUid) {
+        followEdges.count { it.followerId == effectiveUid }
+    }
     val followersCount = remember(followEdges, currentUid) {
         followEdges.count { it.targetUid == currentUid }
     }
     val followingCount = remember(followEdges, currentUid) {
         followEdges.count { it.followerId == currentUid }
+    }
+
+    val activeStoryForUser = remember(stories, effectiveUid, targetHandle, isCurrentUser, currentUid) {
+        if (isCurrentUser) stories.firstOrNull { it.authorId == currentUid && it.isActiveStory() }
+        else stories.firstOrNull {
+            (it.authorId == effectiveUid || it.authorUsername.trim().removePrefix("@").equals(targetHandle, ignoreCase = true)) && it.isActiveStory()
+        }
     }
 
     Column(
@@ -275,12 +334,24 @@ fun InstagramProfileScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                .padding(start = if (isCurrentUser) 16.dp else 4.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            if (!isCurrentUser) {
+                IconButton(
+                    onClick = { onBack?.invoke() },
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("profile_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+            }
             Text(
-                text = handleLabel,
+                text = effectiveHandleLabel,
                 style = MaterialTheme.typography.titleLarge.copy(
                     fontWeight = FontWeight.Bold,
                     fontSize = 21.sp
@@ -291,31 +362,53 @@ fun InstagramProfileScreen(
                 modifier = Modifier.weight(1f)
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onOpenCreate,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("profile_add_post_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AddBox,
-                        contentDescription = "Create post",
-                        tint = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.size(25.dp)
-                    )
-                }
-                IconButton(
-                    onClick = { showMenuSheet = true },
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("profile_menu_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Menu,
-                        contentDescription = "Menu",
-                        tint = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.size(26.dp)
-                    )
+                if (isCurrentUser) {
+                    IconButton(
+                        onClick = onOpenCreate,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("profile_add_post_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AddBox,
+                            contentDescription = "Create post",
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(25.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { showMenuSheet = true },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("profile_menu_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Menu,
+                            contentDescription = "Menu",
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                } else {
+                    IconButton(
+                        onClick = {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, "Check out $effectiveHandleLabel on Esosa!")
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(sendIntent, "Share profile"))
+                            }
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Share,
+                            contentDescription = "Share",
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
             }
         }
@@ -338,31 +431,39 @@ fun InstagramProfileScreen(
                         Box(
                             contentAlignment = Alignment.BottomEnd,
                             modifier = Modifier
-                                .clickable { showAvatarChoiceSheet = true }
+                                .clickable {
+                                    if (isCurrentUser) {
+                                        showAvatarChoiceSheet = true
+                                    } else if (activeStoryForUser != null) {
+                                        onOpenStory(activeStoryForUser)
+                                    }
+                                }
                                 .testTag("profile_avatar_button")
                         ) {
                             InstagramUserAvatar(
-                                displayName = userProfile.displayName.ifBlank { handleLabel },
-                                photoUrl = userProfile.photoUrl,
-                                seedKey = currentUid,
+                                displayName = effectiveDisplayName,
+                                photoUrl = effectivePhotoUrl,
+                                seedKey = effectiveUid,
                                 size = 86.dp,
-                                showStoryRing = myLatestStory != null,
+                                showStoryRing = activeStoryForUser != null,
                                 isStoryViewed = false
                             )
-                            Box(
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .background(InstagramBlue)
-                                    .border(2.dp, MaterialTheme.colorScheme.background, CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.CameraAlt,
-                                    contentDescription = "Update photo",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(14.dp)
-                                )
+                            if (isCurrentUser) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(InstagramBlue)
+                                        .border(2.dp, MaterialTheme.colorScheme.background, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.CameraAlt,
+                                        contentDescription = "Update photo",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
                             }
                         }
 
@@ -373,15 +474,15 @@ fun InstagramProfileScreen(
                             horizontalArrangement = Arrangement.SpaceEvenly
                         ) {
                             ProfileStatColumn(
-                                count = SocialFormatters.formatCompactCount(myPosts.size),
+                                count = SocialFormatters.formatCompactCount(profilePosts.size),
                                 label = "posts"
                             )
                             ProfileStatColumn(
-                                count = SocialFormatters.formatCompactCount(followersCount),
+                                count = SocialFormatters.formatCompactCount(if (isCurrentUser) followersCount else targetFollowersCount),
                                 label = "followers"
                             )
                             ProfileStatColumn(
-                                count = SocialFormatters.formatCompactCount(followingCount),
+                                count = SocialFormatters.formatCompactCount(if (isCurrentUser) followingCount else targetFollowingCount),
                                 label = "following"
                             )
                         }
@@ -390,22 +491,22 @@ fun InstagramProfileScreen(
                     Spacer(Modifier.height(10.dp))
 
                     Text(
-                        text = userProfile.displayName.ifBlank { handleLabel },
+                        text = effectiveDisplayName,
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.5.sp
                         ),
                         color = MaterialTheme.colorScheme.onBackground
                     )
-                    if (userProfile.bio.isNotBlank()) {
+                    if (effectiveBio.isNotBlank()) {
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = userProfile.bio,
+                            text = effectiveBio,
                             style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
                             color = MaterialTheme.colorScheme.onBackground
                         )
                     }
-                    if (isUploadingAvatar) {
+                    if (isUploadingAvatar && isCurrentUser) {
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = "Updating profile photo…",
@@ -416,33 +517,62 @@ fun InstagramProfileScreen(
 
                     Spacer(Modifier.height(14.dp))
 
-                    // Instagram Action Buttons: Edit profile & Share profile
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ProfileSecondaryButton(
-                            label = "Edit profile",
-                            onClick = { showEditProfileDialog = true },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("profile_edit_button")
-                        )
-                        ProfileSecondaryButton(
-                            label = "Share profile",
-                            onClick = {
-                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, "Follow @$handleLabel on Esosa!")
-                                }
-                                runCatching {
-                                    context.startActivity(Intent.createChooser(sendIntent, "Share profile"))
-                                }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("profile_share_button")
-                        )
+                    // Instagram Action Buttons: Edit profile & Share profile (if self) or Follow & Message (if other user)
+                    if (isCurrentUser) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ProfileSecondaryButton(
+                                label = "Edit profile",
+                                onClick = { showEditProfileDialog = true },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_edit_button")
+                            )
+                            ProfileSecondaryButton(
+                                label = "Share profile",
+                                onClick = {
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, "Follow @$handleLabel on Esosa!")
+                                    }
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(sendIntent, "Share profile"))
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_share_button")
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { onToggleFollow?.invoke(effectiveUid, targetHandle) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isFollowingTarget) MaterialTheme.colorScheme.surfaceVariant else InstagramBlue,
+                                    contentColor = if (isFollowingTarget) MaterialTheme.colorScheme.onSurfaceVariant else Color.White
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_follow_button")
+                            ) {
+                                Text(if (isFollowingTarget) "Following" else "Follow", fontWeight = FontWeight.SemiBold)
+                            }
+                            ProfileSecondaryButton(
+                                label = "Message",
+                                onClick = { onMessageUser?.invoke(effectiveUid, targetHandle) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_message_button")
+                            )
+                        }
                     }
                 }
             }
@@ -463,14 +593,15 @@ fun InstagramProfileScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         // "New" Highlight Action
-                        item(key = "new_highlight_action") {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier
-                                    .clickable { showCreateHighlightDialog = true }
-                                    .testTag("create_highlight_button")
-                            ) {
+                        if (isCurrentUser) {
+                            item(key = "new_highlight_action") {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .clickable { showCreateHighlightDialog = true }
+                                        .testTag("create_highlight_button")
+                                ) {
                                 Box(
                                     modifier = Modifier
                                         .size(64.dp)
@@ -498,8 +629,9 @@ fun InstagramProfileScreen(
                                 )
                             }
                         }
+                    }
 
-                        // Existing Highlights
+                    // Existing Highlights
                         items(highlights, key = { it.id }) { highlight ->
                             var showHighlightMenu by remember { mutableStateOf(false) }
                             Column(
@@ -609,13 +741,15 @@ fun InstagramProfileScreen(
                         onClick = { activeGridTab = ProfileGridTab.TAGGED },
                         modifier = Modifier.weight(1f).testTag("profile_tab_tagged")
                     )
-                    ProfileGridTabItem(
-                        icon = Icons.Outlined.History,
-                        contentDescription = "Archive",
-                        selected = activeGridTab == ProfileGridTab.ARCHIVE,
-                        onClick = { activeGridTab = ProfileGridTab.ARCHIVE },
-                        modifier = Modifier.weight(1f).testTag("profile_tab_archive")
-                    )
+                    if (isCurrentUser) {
+                        ProfileGridTabItem(
+                            icon = Icons.Outlined.History,
+                            contentDescription = "Archive",
+                            selected = activeGridTab == ProfileGridTab.ARCHIVE,
+                            onClick = { activeGridTab = ProfileGridTab.ARCHIVE },
+                            modifier = Modifier.weight(1f).testTag("profile_tab_archive")
+                        )
+                    }
                 }
                 HorizontalDivider(thickness = 0.5.dp, color = InstagramHairline)
             }
@@ -1059,17 +1193,17 @@ fun InstagramProfileScreen(
                     .padding(bottom = 20.dp)
             ) {
                 Text(
-                    text = if (myLatestStory != null) "Profile & Story" else "Update profile photo",
+                    text = if (activeStoryForUser != null) "Profile & Story" else "Update profile photo",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
                 )
-                if (myLatestStory != null) {
+                if (activeStoryForUser != null) {
                     MenuSheetItem(
                         icon = Icons.Outlined.PlayCircle,
                         label = "View your story",
                         onClick = {
                             showAvatarChoiceSheet = false
-                            onOpenStory(myLatestStory)
+                            onOpenStory(activeStoryForUser)
                         }
                     )
                 }
@@ -1122,10 +1256,14 @@ fun InstagramProfileScreen(
                     )
                     OutlinedTextField(
                         value = usernameDraft,
-                        onValueChange = { if (it.length <= 32) usernameDraft = it },
+                        onValueChange = { if (!userProfile.hasUpdatedUsername && it.length <= 32) usernameDraft = it },
                         label = { Text("Username") },
                         prefix = { Text("@") },
                         singleLine = true,
+                        enabled = !userProfile.hasUpdatedUsername,
+                        supportingText = if (userProfile.hasUpdatedUsername) {
+                            { Text("Username can only be changed once and has already been updated.", color = MaterialTheme.colorScheme.error) }
+                        } else null,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(

@@ -82,7 +82,8 @@ fun InstagramExploreScreen(
     modifier: Modifier = Modifier,
     externalQuery: String? = null,
     onExternalQueryConsumed: () -> Unit = {},
-    onToggleFollow: (String, String) -> Unit = { _, _ -> }
+    onToggleFollow: (String, String) -> Unit = { _, _ -> },
+    onUsernameClick: (String) -> Unit = {}
 ) {
     var query by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf(ExploreFilter.FOR_YOU) }
@@ -471,14 +472,16 @@ fun InstagramExploreScreen(
                                                 photoUrl = photoUrl,
                                                 seedKey = uid,
                                                 size = 56.dp,
-                                                showStoryRing = false
+                                                showStoryRing = false,
+                                                onClick = { onUsernameClick(username) }
                                             )
                                             Text(
                                                 text = "@$username",
                                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                                 color = MaterialTheme.colorScheme.onBackground,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.clickable { onUsernameClick(username) }
                                             )
                                             Text(
                                                 text = "Suggested",

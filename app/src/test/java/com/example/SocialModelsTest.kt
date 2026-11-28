@@ -71,4 +71,28 @@ class SocialModelsTest {
         assertTrue(mp4ImagePost.hasVideo)
         assertFalse(imagePost.hasVideo)
     }
+
+    @Test
+    fun `user profile hasUpdatedUsername defaults to false and can be locked`() {
+        val initialProfile = com.example.data.model.UserProfile(
+            id = "u1",
+            username = "initial_handle",
+            hasUpdatedUsername = false
+        )
+        assertFalse(initialProfile.hasUpdatedUsername)
+
+        val updatedOnceProfile = initialProfile.copy(
+            username = "new_handle",
+            hasUpdatedUsername = true
+        )
+        assertTrue(updatedOnceProfile.hasUpdatedUsername)
+        assertEquals("new_handle", updatedOnceProfile.username)
+
+        val dto = com.example.data.remote.FirestoreUserProfileDto(
+            userId = "u1",
+            username = "new_handle",
+            hasUpdatedUsername = true
+        )
+        assertTrue(dto.hasUpdatedUsername)
+    }
 }

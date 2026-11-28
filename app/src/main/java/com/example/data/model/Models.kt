@@ -62,7 +62,8 @@ data class UserProfile(
     val readReceiptsEnabled: Boolean = true,
     val lastSeenVisibility: String = "Everyone",
     val defaultDisappearSeconds: Int = 0,
-    val role: String = ROLE_MEMBER
+    val role: String = ROLE_MEMBER,
+    val hasUpdatedUsername: Boolean = false
 ) {
     val isModerator: Boolean
         get() = role.equals(ROLE_MODERATOR, ignoreCase = true)

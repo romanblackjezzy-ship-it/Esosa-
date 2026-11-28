@@ -100,6 +100,7 @@ fun InstagramReelsScreen(
     onToggleFollow: (targetUid: String, targetUsername: String) -> Unit,
     onShareToDm: (SocialPost) -> Unit,
     onDeleteReel: (SocialPost) -> Unit,
+    onUsernameClick: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val allPosts = (postsState as? UiState.Success)?.data.orEmpty()
@@ -184,7 +185,8 @@ fun InstagramReelsScreen(
                     onToggleSave = { onToggleSave(reel) },
                     onToggleFollow = { onToggleFollow(reel.authorId, reel.authorUsername) },
                     onShareToDm = { onShareToDm(reel) },
-                    onDeleteReel = { onDeleteReel(reel) }
+                    onDeleteReel = { onDeleteReel(reel) },
+                    onUsernameClick = onUsernameClick
                 )
             }
         }
@@ -235,7 +237,8 @@ private fun ReelPagerItem(
     onToggleSave: () -> Unit,
     onToggleFollow: () -> Unit,
     onShareToDm: () -> Unit,
-    onDeleteReel: () -> Unit
+    onDeleteReel: () -> Unit,
+    onUsernameClick: (String) -> Unit = {}
 ) {
     val isLiked = reel.isLikedBy(currentUid)
     val isMine = reel.authorId == currentUid
@@ -424,7 +427,8 @@ private fun ReelPagerItem(
                     displayName = reel.authorDisplayName,
                     photoUrl = reel.authorPhotoUrl,
                     seedKey = reel.authorId,
-                    size = 34.dp
+                    size = 34.dp,
+                    onClick = { onUsernameClick(reel.authorUsername) }
                 )
                 Text(
                     text = reel.authorUsername,
@@ -434,7 +438,8 @@ private fun ReelPagerItem(
                     ),
                     color = Color.White,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable { onUsernameClick(reel.authorUsername) }
                 )
                 if (!isMine) {
                     Box(

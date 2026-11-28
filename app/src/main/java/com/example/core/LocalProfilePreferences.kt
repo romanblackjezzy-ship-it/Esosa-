@@ -73,6 +73,9 @@ class LocalProfilePreferences(context: Context) {
         dto.themeMode?.takeIf { it.isNotBlank() }?.let { editor.putString(KEY_THEME_MODE, it) }
         dto.language?.takeIf { it.isNotBlank() }?.let { editor.putString(KEY_LANGUAGE, it) }
         dto.role?.takeIf { it.isNotBlank() }?.let { editor.putString(KEY_USER_ROLE, it) }
+        if (dto.hasUpdatedUsername) {
+            editor.putBoolean(KEY_HAS_UPDATED_USERNAME, true)
+        }
         if (current.userId != dto.userId && current.twoStepPinEnabled) {
             editor.putBoolean(KEY_TWO_STEP_ENABLED, false).putString(KEY_TWO_STEP_PIN, "")
         }
@@ -99,6 +102,7 @@ class LocalProfilePreferences(context: Context) {
             .putString(KEY_USERNAME, cleanUsername)
             .putString(KEY_BIO, cleanBio)
             .putString(KEY_AVATAR_KEY, avatarKey.ifBlank { "default" })
+            .putBoolean(KEY_HAS_UPDATED_USERNAME, false)
             .apply()
         _profileFlow.value = readProfile()
     }
@@ -138,8 +142,16 @@ class LocalProfilePreferences(context: Context) {
     }
 
     fun updateUsername(username: String) {
+        val current = readProfile()
         val cleaned = sanitizeUsername(username)
-        prefs.edit().putString(KEY_USERNAME, cleaned).apply()
+        if (current.hasUpdatedUsername && cleaned != current.username) {
+            return
+        }
+        val updatedOnce = current.hasUpdatedUsername || (cleaned != current.username && cleaned.isNotBlank())
+        prefs.edit()
+            .putString(KEY_USERNAME, cleaned)
+            .putBoolean(KEY_HAS_UPDATED_USERNAME, updatedOnce)
+            .apply()
         _profileFlow.value = readProfile()
     }
 
@@ -254,7 +266,8 @@ class LocalProfilePreferences(context: Context) {
             lastSeenVisibility = prefs.getString(KEY_LAST_SEEN_VISIBILITY, "Everyone") ?: "Everyone",
             defaultDisappearSeconds = prefs.getInt(KEY_DEFAULT_DISAPPEAR_SEC, 0),
             role = prefs.getString(KEY_USER_ROLE, UserProfile.ROLE_MEMBER)
-                ?.takeIf { it.isNotBlank() } ?: UserProfile.ROLE_MEMBER
+                ?.takeIf { it.isNotBlank() } ?: UserProfile.ROLE_MEMBER,
+            hasUpdatedUsername = prefs.getBoolean(KEY_HAS_UPDATED_USERNAME, false)
         )
     }
 
@@ -339,6 +352,7 @@ class LocalProfilePreferences(context: Context) {
         private const val KEY_DEFAULT_DISAPPEAR_SEC = "default_disappear_sec"
         private const val KEY_USER_ROLE = "user_role"
         private const val KEY_ACTIVE_SESSIONS = "active_sessions_json"
+        private const val KEY_HAS_UPDATED_USERNAME = "has_updated_username"
         private const val DEFAULT_NAME = ""
         private const val DEFAULT_USERNAME = ""
         private const val DEFAULT_BIO = ""
