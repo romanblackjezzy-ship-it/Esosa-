@@ -122,6 +122,7 @@ private enum class ProfileGridTab {
     POSTS,
     REELS,
     TAGGED,
+    SAVED,
     ARCHIVE
 }
 
@@ -302,6 +303,7 @@ fun InstagramProfileScreen(
         ProfileGridTab.POSTS -> profilePosts
         ProfileGridTab.REELS -> profileReels
         ProfileGridTab.TAGGED -> profileTaggedPosts
+        ProfileGridTab.SAVED -> savedPosts
         ProfileGridTab.ARCHIVE -> emptyList()
     }
     val chunkedRows = remember(displayedPosts) { displayedPosts.chunked(3) }
@@ -760,6 +762,13 @@ fun InstagramProfileScreen(
                     )
                     if (isCurrentUser) {
                         ProfileGridTabItem(
+                            icon = Icons.Outlined.BookmarkBorder,
+                            contentDescription = "Saved",
+                            selected = activeGridTab == ProfileGridTab.SAVED,
+                            onClick = { activeGridTab = ProfileGridTab.SAVED },
+                            modifier = Modifier.weight(1f).testTag("profile_tab_saved")
+                        )
+                        ProfileGridTabItem(
                             icon = Icons.Outlined.History,
                             contentDescription = "Archive",
                             selected = activeGridTab == ProfileGridTab.ARCHIVE,
@@ -977,6 +986,7 @@ fun InstagramProfileScreen(
                             ProfileGridTab.POSTS -> "Capture the moment" to "Photos you share will appear on your profile grid."
                             ProfileGridTab.REELS -> "No Reels yet" to "Share a vertical Reel to showcase it here."
                             ProfileGridTab.TAGGED -> "Photos and videos of you" to "When people tag @$handleLabel in posts, they'll appear here."
+                            ProfileGridTab.SAVED -> "Saved posts" to "Posts you bookmark will appear here."
                             ProfileGridTab.ARCHIVE -> "" to ""
                         }
                         Text(
