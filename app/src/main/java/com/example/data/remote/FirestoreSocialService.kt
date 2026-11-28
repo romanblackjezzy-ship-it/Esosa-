@@ -248,34 +248,54 @@ class FirestoreSocialService(
         authorPhotoUrl: String,
         mediaType: SocialMediaType,
         imageUrl: String,
+        imageUrls: List<String> = emptyList(),
         videoUrl: String = "",
         storagePath: String?,
+        storagePaths: List<String> = emptyList(),
         caption: String,
         location: String,
         audioLabel: String,
         taggedUsernames: List<String> = emptyList(),
         aspectRatio: Float
     ) {
+        val cleanImageUrls = imageUrls
+            .map { it.trim().take(2000) }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(10)
+        val cleanStoragePaths = storagePaths
+            .map { it.trim().take(500) }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(10)
+        val primaryImageUrl = imageUrl.ifBlank { cleanImageUrls.firstOrNull().orEmpty() }
         val payload = hashMapOf<String, Any>(
             "authorId" to authorId,
             "authorUsername" to authorUsername.take(40).ifBlank { "esosa_user" },
             "authorDisplayName" to authorDisplayName.take(80).ifBlank { "Esosa Creator" },
             "mediaType" to mediaType.id,
-            "imageUrl" to imageUrl,
+            "imageUrl" to primaryImageUrl,
             "caption" to caption.take(2200),
             "aspectRatio" to aspectRatio.coerceIn(0.5f, 2.0f),
             "likedByUids" to emptyList<String>(),
             "commentCount" to 0,
             "createdAt" to FieldValue.serverTimestamp()
         )
+        if (cleanImageUrls.isNotEmpty()) {
+            payload["imageUrls"] = cleanImageUrls
+        }
         if (videoUrl.isNotBlank()) {
             payload["videoUrl"] = videoUrl.take(2000)
         }
         if (authorPhotoUrl.isNotBlank()) {
             payload["authorPhotoUrl"] = authorPhotoUrl.take(2000)
         }
-        if (!storagePath.isNullOrBlank()) {
-            payload["storagePath"] = storagePath.take(500)
+        val primaryStoragePath = storagePath?.takeIf { it.isNotBlank() } ?: cleanStoragePaths.firstOrNull()
+        if (!primaryStoragePath.isNullOrBlank()) {
+            payload["storagePath"] = primaryStoragePath.take(500)
+        }
+        if (cleanStoragePaths.isNotEmpty()) {
+            payload["storagePaths"] = cleanStoragePaths
         }
         if (location.isNotBlank()) {
             payload["location"] = location.trim().take(120)
@@ -748,7 +768,9 @@ class FirestoreSocialService(
         if (!doc.exists()) return null
         val authorId = doc.getString("authorId") ?: return null
         val videoUrl = doc.getString("videoUrl").orEmpty()
-        val imageUrl = doc.getString("imageUrl").orEmpty()
+        val parsedImageUrls = parseStringList(doc.get("imageUrls"))
+        val parsedStoragePaths = parseStringList(doc.get("storagePaths"))
+        val imageUrl = doc.getString("imageUrl").orEmpty().ifBlank { parsedImageUrls.firstOrNull().orEmpty() }
         if (imageUrl.isBlank() && videoUrl.isBlank()) return null
         return SocialPost(
             id = doc.id,
@@ -758,8 +780,10 @@ class FirestoreSocialService(
             authorPhotoUrl = doc.getString("authorPhotoUrl").orEmpty(),
             mediaType = SocialMediaType.fromId(doc.getString("mediaType")),
             imageUrl = imageUrl.ifBlank { videoUrl },
+            imageUrls = parsedImageUrls,
             videoUrl = videoUrl,
             storagePath = doc.getString("storagePath"),
+            storagePaths = parsedStoragePaths,
             caption = doc.getString("caption").orEmpty(),
             location = doc.getString("location").orEmpty(),
             audioLabel = doc.getString("audioLabel").orEmpty(),

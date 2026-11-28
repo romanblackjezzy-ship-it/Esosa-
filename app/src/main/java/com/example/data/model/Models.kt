@@ -63,14 +63,58 @@ data class UserProfile(
     val lastSeenVisibility: String = "Everyone",
     val defaultDisappearSeconds: Int = 0,
     val role: String = ROLE_MEMBER,
-    val hasUpdatedUsername: Boolean = false
+    val hasUpdatedUsername: Boolean = false,
+    val usernameChangeTimestamps: List<Long> = emptyList()
 ) {
     val isModerator: Boolean
         get() = role.equals(ROLE_MODERATOR, ignoreCase = true)
 
+    fun activeUsernameChanges(nowMillis: Long = System.currentTimeMillis()): Int {
+        val cutoff = nowMillis - USERNAME_CHANGE_WINDOW_MILLIS
+        return usernameChangeTimestamps.count { it >= cutoff }
+    }
+
+    fun remainingMonthlyUsernameChanges(nowMillis: Long = System.currentTimeMillis()): Int {
+        return (MAX_USERNAME_CHANGES_PER_MONTH - activeUsernameChanges(nowMillis)).coerceAtLeast(0)
+    }
+
+    fun canChangeUsername(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (username.isBlank()) return true
+        return remainingMonthlyUsernameChanges(nowMillis) > 0
+    }
+
+    fun nextUsernameChangeWaitDays(nowMillis: Long = System.currentTimeMillis()): Int {
+        if (canChangeUsername(nowMillis)) return 0
+        val cutoff = nowMillis - USERNAME_CHANGE_WINDOW_MILLIS
+        val oldestActive = usernameChangeTimestamps
+            .filter { it >= cutoff }
+            .minOrNull()
+            ?: return 0
+        val waitMillis = (oldestActive + USERNAME_CHANGE_WINDOW_MILLIS - nowMillis).coerceAtLeast(0L)
+        return ((waitMillis + MILLIS_PER_DAY - 1L) / MILLIS_PER_DAY).toInt().coerceAtLeast(1)
+    }
+
+    fun nextUsernameChangeTimestamps(
+        newUsername: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<Long> {
+        val oldClean = username.trim().removePrefix("@")
+        val newClean = newUsername.trim().removePrefix("@")
+        if (newClean.isBlank() || newClean == oldClean) return usernameChangeTimestamps
+        if (oldClean.isBlank()) return usernameChangeTimestamps
+        return if (usernameChangeTimestamps.size < MAX_USERNAME_CHANGES_PER_MONTH) {
+            usernameChangeTimestamps + nowMillis
+        } else {
+            usernameChangeTimestamps.drop(1) + nowMillis
+        }
+    }
+
     companion object {
         const val ROLE_MEMBER = "member"
         const val ROLE_MODERATOR = "moderator"
+        const val MAX_USERNAME_CHANGES_PER_MONTH = 3
+        const val USERNAME_CHANGE_WINDOW_MILLIS = 30L * 24L * 60L * 60L * 1000L
+        private const val MILLIS_PER_DAY = 24L * 60L * 60L * 1000L
     }
 }
 

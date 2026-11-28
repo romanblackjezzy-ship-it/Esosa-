@@ -20,7 +20,8 @@
         "fcmTokens": { "type": "array", "description": "Registered device FCM tokens for push notifications" },
         "notificationsEnabled": { "type": "boolean", "description": "Whether incoming message and social notifications are enabled" },
         "role": { "type": "string", "enum": ["member", "moderator"], "description": "Server-assigned role controlling moderator alerts" },
-        "hasUpdatedUsername": { "type": "boolean", "description": "Whether the user has used their single allowed username edit" },
+        "usernameChangeTimestamps": { "type": "array", "description": "Recent epoch-millisecond timestamps of username edits (max 3 per rolling 30 days)" },
+        "hasUpdatedUsername": { "type": "boolean", "description": "Legacy username lock flag" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
@@ -187,8 +188,10 @@
         "authorDisplayName": { "type": "string", "description": "Author display name" },
         "authorPhotoUrl": { "type": "string", "description": "Optional author avatar URL" },
         "mediaType": { "type": "string", "enum": ["photo", "reel"], "description": "Post or Reel format" },
-        "imageUrl": { "type": "string", "description": "HTTPS download URL for the post or reel visual" },
-        "storagePath": { "type": "string", "description": "Firebase Storage path for owner cleanup" },
+        "imageUrl": { "type": "string", "description": "Primary HTTPS download URL for the post or reel visual" },
+        "imageUrls": { "type": "array", "description": "Ordered HTTPS download URLs for multi-photo carousel posts (1-10)" },
+        "storagePath": { "type": "string", "description": "Primary storage path for owner cleanup" },
+        "storagePaths": { "type": "array", "description": "Ordered storage paths for multi-photo carousel cleanup" },
         "caption": { "type": "string", "description": "Post caption and hashtags" },
         "location": { "type": "string", "description": "Optional location tag" },
         "audioLabel": { "type": "string", "description": "Optional Reel audio track label" },
@@ -340,6 +343,18 @@
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
       "required": ["postId", "postAuthorId", "postAuthorUsername", "postMediaType", "postCaption", "reporterUid", "reporterUsername", "reason", "status", "createdAt"]
+    },
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Global unique case-insensitive username reservation mapped to a Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "username": { "type": "string", "description": "Canonical username handle" },
+        "displayName": { "type": "string", "description": "Optional user display name" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["uid", "username", "updatedAt"]
     }
   },
   "firestore": {
@@ -426,6 +441,10 @@
     "/post_reports/{reportId}": {
       "schema": { "$ref": "#/entities/PostReport" },
       "description": "User-submitted post moderation reports readable and actionable by moderators."
+    },
+    "/usernames/{uname}": {
+      "schema": { "$ref": "#/entities/UsernameClaim" },
+      "description": "Unique lowercase username claims ensuring no two accounts share the same handle."
     }
   }
 }

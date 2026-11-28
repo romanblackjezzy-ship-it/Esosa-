@@ -263,24 +263,32 @@ class ChatRepository(
         phoneNumber: String = ""
     ): Result<Unit> {
         val current = profilePreferences.getProfile()
-        val finalUsername = if (current.hasUpdatedUsername) current.username else username
-        profilePreferences.updateDisplayName(displayName)
-        profilePreferences.updateUsername(finalUsername)
-        profilePreferences.updateBio(bio)
-        profilePreferences.updateAvatarKey(avatarKey)
+        val cleanName = displayName.trim().ifBlank { current.displayName }.take(80)
+        val cleanBio = bio.trim().take(200)
+        val cleanAvatar = avatarKey.ifBlank { "default" }.take(64)
         val uid = currentUserId()
         if (uid == LocalProfilePreferences.LOCAL_USER_ID || syncService == null) {
+            profilePreferences.updateDisplayName(cleanName)
+            profilePreferences.updateUsername(username)
+            profilePreferences.updateBio(cleanBio)
+            profilePreferences.updateAvatarKey(cleanAvatar)
             return Result.success(Unit)
         }
-        val fields = linkedMapOf<String, Any?>(
-            "displayName" to displayName.trim().ifBlank { current.displayName }.take(80),
-            "username" to finalUsername.trim().removePrefix("@").take(40),
-            "bio" to bio.trim().take(200),
-            "avatarKey" to avatarKey.ifBlank { "default" }.take(64),
-            "phoneNumber" to phoneNumber.trim().takeIf { it.isNotBlank() }?.take(40),
-            "hasUpdatedUsername" to current.hasUpdatedUsername
-        )
-        return runFirestoreWrite { syncService.updateUserProfileFields(uid, fields) }
+        return syncService.updateUserProfileTransactionally(
+            uid = uid,
+            displayName = cleanName,
+            rawUsername = username,
+            bio = cleanBio,
+            fallbackDisplayName = current.displayName,
+            fallbackEmail = auth?.currentUser?.email ?: current.phoneOrEmail.takeIf { it.contains("@") }.orEmpty(),
+            avatarKey = cleanAvatar,
+            phoneNumber = phoneNumber
+        ).map { outcome ->
+            profilePreferences.updateDisplayName(outcome.displayName, current.displayName)
+            profilePreferences.updateUsernameWithTimestamps(outcome.username, outcome.timestamps)
+            profilePreferences.updateBio(outcome.bio)
+            profilePreferences.updateAvatarKey(cleanAvatar)
+        }
     }
 
     fun signInExisting(authMethod: String, phoneOrEmail: String) {
@@ -289,6 +297,12 @@ class ChatRepository(
 
     fun logout() {
         profilePreferences.logout()
+    }
+
+    suspend fun checkUsernameAvailability(username: String): Result<Boolean> {
+        val service = syncService ?: return Result.success(true)
+        val uid = currentUserId().takeIf { it != LocalProfilePreferences.LOCAL_USER_ID }
+        return service.isUsernameAvailable(username, uid)
     }
 
     suspend fun updateLocalProfile(displayName: String, username: String, bio: String): Result<Unit> {
@@ -302,28 +316,50 @@ class ChatRepository(
             .ifBlank { current.displayName }
             .take(60)
         val cleanInputUsername = username.trim().removePrefix("@").replace(" ", "_").take(32)
-        val finalUsername = if (current.hasUpdatedUsername) current.username else cleanInputUsername
-        profilePreferences.updateDisplayName(resolvedDisplayName, loginFallbackName)
-        profilePreferences.updateUsername(finalUsername)
-        profilePreferences.updateBio(bio)
+        val cleanBio = bio.trim().take(140)
         val uid = currentUserId()
+
         if (uid == LocalProfilePreferences.LOCAL_USER_ID || syncService == null) {
+            if (cleanInputUsername.isNotBlank() &&
+                cleanInputUsername != current.username &&
+                !current.canChangeUsername()
+            ) {
+                val waitDays = current.nextUsernameChangeWaitDays()
+                return Result.failure(
+                    IllegalStateException("You can only change your username 3 times in a month. Try again in $waitDays day(s).")
+                )
+            }
+            if (current.username.isNotBlank() && cleanInputUsername.isBlank()) {
+                return Result.failure(
+                    IllegalArgumentException("Username must be 2–32 characters using letters, numbers, '.' or '_'.")
+                )
+            }
+            profilePreferences.updateDisplayName(resolvedDisplayName, loginFallbackName)
+            if (cleanInputUsername.isNotBlank()) {
+                profilePreferences.updateUsername(cleanInputUsername)
+            }
+            profilePreferences.updateBio(cleanBio)
             return Result.success(Unit)
         }
-        val isFirstTimeUpdatingUsername = !current.hasUpdatedUsername &&
-            finalUsername.isNotBlank() &&
-            finalUsername != current.username
-        val updatedHasUpdatedUsername = current.hasUpdatedUsername || isFirstTimeUpdatingUsername
-        val fields = linkedMapOf<String, Any?>(
-            "username" to finalUsername.take(40),
-            "bio" to bio.trim().take(200),
-            "hasUpdatedUsername" to updatedHasUpdatedUsername
-        )
-        if (resolvedDisplayName.isNotBlank()) {
-            fields["displayName"] = resolvedDisplayName.take(80)
-        }
-        return runFirestoreWrite {
-            syncService.updateUserProfileFields(uid = uid, fields = fields)
+
+        return syncService.updateUserProfileTransactionally(
+            uid = uid,
+            displayName = resolvedDisplayName,
+            rawUsername = cleanInputUsername,
+            bio = cleanBio,
+            fallbackDisplayName = loginFallbackName,
+            fallbackEmail = auth?.currentUser?.email ?: current.phoneOrEmail.takeIf { it.contains("@") }.orEmpty()
+        ).map { outcome ->
+            profilePreferences.updateDisplayName(outcome.displayName, loginFallbackName)
+            profilePreferences.updateUsernameWithTimestamps(outcome.username, outcome.timestamps)
+            profilePreferences.updateBio(outcome.bio)
+            runCatching {
+                auth?.currentUser?.updateProfile(
+                    com.google.firebase.auth.UserProfileChangeRequest.Builder()
+                        .setDisplayName(outcome.displayName)
+                        .build()
+                )?.await()
+            }
         }
     }
 
@@ -725,6 +761,99 @@ class ChatRepository(
             return Result.failure(IllegalStateException("Sign in with Google to join cloud rooms."))
         }
         return syncService.joinRoomByInviteCode(uid, rawCode)
+    }
+
+    suspend fun openOrCreateDirectMessage(
+        targetUid: String?,
+        targetUsername: String,
+        targetDisplayName: String = ""
+    ): Result<String> {
+        val cleanHandle = targetUsername.trim().removePrefix("@").take(80)
+        val cleanTargetUid = targetUid?.trim()?.takeIf {
+            it.isNotBlank() && it != cleanHandle && it != LocalProfilePreferences.LOCAL_USER_ID
+        }
+        val uid = currentUserId()
+        if (cleanTargetUid != null && cleanTargetUid == uid) {
+            return Result.failure(IllegalArgumentException("You cannot send a direct message to yourself."))
+        }
+        val myProfile = profilePreferences.getProfile()
+        if (cleanTargetUid == null &&
+            cleanHandle.isNotBlank() &&
+            myProfile.username.isNotBlank() &&
+            cleanHandle.equals(myProfile.username.trim().removePrefix("@"), ignoreCase = true)
+        ) {
+            return Result.failure(IllegalArgumentException("You cannot send a direct message to yourself."))
+        }
+
+        val existingRooms = dao.observeRoomsOnce().map { it.toDomain() }
+        val existingDm = existingRooms.firstOrNull { room ->
+            if (room.chatKind != ChatKind.DIRECT || room.isBlocked) return@firstOrNull false
+            val matchesUid = cleanTargetUid != null && (
+                cleanTargetUid in room.memberUids ||
+                    room.id.contains(cleanTargetUid.take(40))
+                )
+            val matchesHandle = cleanHandle.isNotBlank() && (
+                room.handle.trim().removePrefix("@").equals(cleanHandle, ignoreCase = true) ||
+                    room.title.trim().removePrefix("@").equals(cleanHandle, ignoreCase = true)
+                )
+            matchesUid || matchesHandle
+        }
+        if (existingDm != null) {
+            if (existingDm.isArchived) {
+                dao.updateRoomArchived(existingDm.id, false, System.currentTimeMillis())
+            }
+            return Result.success(existingDm.id)
+        }
+
+        val resolvedTitle = targetDisplayName.trim()
+            .ifBlank { cleanHandle.ifBlank { "Direct Message" } }
+            .take(80)
+
+        if (uid != LocalProfilePreferences.LOCAL_USER_ID && syncService != null) {
+            val remoteResult = syncService.findOrCreateDirectRoom(
+                uid = uid,
+                targetUid = cleanTargetUid,
+                targetHandle = cleanHandle,
+                targetDisplayName = resolvedTitle,
+                currentDisplayName = myProfile.displayName,
+                roomCode = generateRoomCode()
+            )
+            return remoteResult.map { room ->
+                dao.upsertRoom(room.toEntity())
+                room.id
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        val safePeer = (cleanTargetUid ?: cleanHandle).lowercase()
+            .replace(Regex("[^a-z0-9_-]"), "_")
+            .ifBlank { UUID.randomUUID().toString().take(8) }
+            .take(40)
+        val roomId = "dm_local_$safePeer"
+        val handleLabel = if (cleanHandle.isNotBlank()) "@$cleanHandle" else resolvedTitle
+        val localRoom = ChatRoom(
+            id = roomId,
+            title = resolvedTitle,
+            topic = handleLabel.take(160),
+            chatKind = ChatKind.DIRECT,
+            roomCode = generateRoomCode(),
+            ownerId = uid,
+            memberUids = listOfNotNull(uid, cleanTargetUid).distinct(),
+            memberCount = 2,
+            lastMessageText = "Direct chat started",
+            lastMessageSenderName = "",
+            lastMessageAtMillis = now,
+            createdAtMillis = now,
+            updatedAtMillis = now,
+            handle = cleanHandle.ifBlank { resolvedTitle },
+            isOnline = true,
+            onlineStatusText = "online",
+            memberNames = listOf("You", resolvedTitle).distinct(),
+            adminNames = emptyList(),
+            isPublic = false
+        )
+        dao.upsertRoom(localRoom.toEntity())
+        return Result.success(roomId)
     }
 
     suspend fun sendRoomMessage(

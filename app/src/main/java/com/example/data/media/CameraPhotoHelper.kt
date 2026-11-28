@@ -291,7 +291,7 @@ object CameraPhotoHelper {
         }
 
         return try {
-            val attempts = listOf(1600 to 86, 1280 to 74, 1024 to 60)
+            val attempts = listOf(1440 to 86, 1280 to 82, 1080 to 78)
             var resultBytes = ByteArray(0)
             for ((dim, quality) in attempts) {
                 val scaled = scaleDownIfNeeded(filtered, dim)

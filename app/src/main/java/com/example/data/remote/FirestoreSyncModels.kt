@@ -25,6 +25,7 @@ data class FirestoreUserProfileDto(
     val notificationsEnabled: Boolean = true,
     val role: String? = null,
     val hasUpdatedUsername: Boolean = false,
+    val usernameChangeTimestamps: List<Long> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -114,6 +115,7 @@ internal object FirestoreSnapshotMappers {
             notificationsEnabled = doc.getBoolean("notificationsEnabled") ?: true,
             role = doc.getString("role"),
             hasUpdatedUsername = doc.getBoolean("hasUpdatedUsername") ?: false,
+            usernameChangeTimestamps = parseLongList(doc.get("usernameChangeTimestamps")),
             createdAt = doc.getTimestamp("createdAt", estimate),
             updatedAt = doc.getTimestamp("updatedAt", estimate)
         )
@@ -197,6 +199,11 @@ internal object FirestoreSnapshotMappers {
     private fun parseStringList(raw: Any?): List<String> {
         val list = raw as? List<*> ?: return emptyList()
         return list.mapNotNull { (it as? String)?.takeIf { s -> s.isNotBlank() } }
+    }
+
+    private fun parseLongList(raw: Any?): List<Long> {
+        val list = raw as? List<*> ?: return emptyList()
+        return list.mapNotNull { (it as? Number)?.toLong() }
     }
 
     private fun parseReactionsMap(raw: Any?): Map<String, List<String>> {

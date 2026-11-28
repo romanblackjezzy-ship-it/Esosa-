@@ -71,12 +71,13 @@ open class FirestoreChatSyncService(
                 ?: localProfile.photoUrl.takeIf { it.isNotBlank() }?.take(2000)
 
             if (!existing.exists()) {
+                val cleanUsername = localProfile.username.trim().removePrefix("@").take(32)
                 val payload = hashMapOf<String, Any?>(
                     "userId" to uid,
                     "displayName" to safeName,
                     "email" to safeEmail,
                     "photoUrl" to photoUrl,
-                    "username" to localProfile.username.takeIf { it.isNotBlank() }?.take(40),
+                    "username" to cleanUsername.takeIf { it.isNotBlank() },
                     "bio" to localProfile.bio.takeIf { it.isNotBlank() }?.take(200),
                     "avatarKey" to localProfile.avatarKey.takeIf { it.isNotBlank() }?.take(64),
                     "phoneNumber" to localProfile.phoneOrEmail.takeIf { it.isNotBlank() && !it.contains("@") }?.take(40),
@@ -88,6 +89,23 @@ open class FirestoreChatSyncService(
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
                 docRef.set(payload).await()
+                if (cleanUsername.isNotBlank() && USERNAME_KEY_REGEX.matches(cleanUsername.lowercase())) {
+                    runCatching {
+                        val lower = cleanUsername.lowercase()
+                        val claimRef = db.collection(USERNAMES_COLLECTION).document(lower)
+                        val claimSnap = claimRef.get().await()
+                        if (!claimSnap.exists() || claimSnap.getString("uid") == uid) {
+                            claimRef.set(
+                                mapOf(
+                                    "uid" to uid,
+                                    "username" to cleanUsername,
+                                    "displayName" to safeName,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                    }
+                }
             } else {
                 val updates = linkedMapOf<String, Any>(
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -104,12 +122,211 @@ open class FirestoreChatSyncService(
                 if (updates.size > 1) {
                     docRef.update(updates).await()
                 }
+                val existingUsername = existing.getString("username").orEmpty().trim().removePrefix("@")
+                if (existingUsername.isNotBlank() && USERNAME_KEY_REGEX.matches(existingUsername.lowercase())) {
+                    runCatching {
+                        val lower = existingUsername.lowercase()
+                        val claimRef = db.collection(USERNAMES_COLLECTION).document(lower)
+                        val claimSnap = claimRef.get().await()
+                        if (!claimSnap.exists()) {
+                            claimRef.set(
+                                mapOf(
+                                    "uid" to uid,
+                                    "username" to existingUsername,
+                                    "displayName" to (existingName ?: safeName),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                    }
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, path, auth)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun isUsernameAvailable(rawUsername: String, currentUid: String? = null): Result<Boolean> {
+        val clean = rawUsername.trim().removePrefix("@").replace(" ", "_")
+        val lower = clean.lowercase()
+        if (!USERNAME_KEY_REGEX.matches(lower)) {
+            return Result.failure(
+                IllegalArgumentException("Username must be 2–32 characters using letters, numbers, '.' or '_'.")
+            )
+        }
+        val path = "$USERNAMES_COLLECTION/$lower"
+        return try {
+            val snap = db.collection(USERNAMES_COLLECTION).document(lower).get().await()
+            val ownerUid = snap.getString("uid").orEmpty()
+            Result.success(!snap.exists() || (!currentUid.isNullOrBlank() && ownerUid == currentUid))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.GET, path, auth)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun resolveUidByUsername(rawUsername: String): String? {
+        val lower = rawUsername.trim().removePrefix("@").replace(" ", "_").lowercase()
+        if (!USERNAME_KEY_REGEX.matches(lower)) return null
+        return runCatching {
+            db.collection(USERNAMES_COLLECTION).document(lower).get().await()
+                .getString("uid")
+                ?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
+    data class UsernameUpdateOutcome(
+        val displayName: String,
+        val username: String,
+        val bio: String,
+        val timestamps: List<Long>
+    )
+
+    suspend fun updateUserProfileTransactionally(
+        uid: String,
+        displayName: String,
+        rawUsername: String,
+        bio: String,
+        fallbackDisplayName: String = "",
+        fallbackEmail: String = "",
+        avatarKey: String? = null,
+        phoneNumber: String? = null
+    ): Result<UsernameUpdateOutcome> {
+        val path = "$USERS_COLLECTION/$uid"
+        val cleanUsername = rawUsername.trim().removePrefix("@").replace(" ", "_").take(32)
+        if (cleanUsername.isNotEmpty() && !USERNAME_KEY_REGEX.matches(cleanUsername.lowercase())) {
+            return Result.failure(
+                IllegalArgumentException("Username must be 2–32 characters using letters, numbers, '.' or '_'.")
+            )
+        }
+        val cleanBio = bio.trim().take(200)
+        return try {
+            val outcome = db.runTransaction { tx ->
+                val userRef = db.collection(USERS_COLLECTION).document(uid)
+                val userSnap = tx.get(userRef)
+
+                val existingDisplayName = userSnap.getString("displayName").orEmpty().trim()
+                val resolvedDisplayName = displayName.trim()
+                    .ifBlank { fallbackDisplayName.trim() }
+                    .ifBlank { existingDisplayName }
+                    .ifBlank { fallbackEmail.substringBefore('@').trim() }
+                    .ifBlank { "Esosa User" }
+                    .take(80)
+
+                val oldUsername = userSnap.getString("username").orEmpty().trim().removePrefix("@")
+                val oldLower = oldUsername.lowercase()
+                val newLower = cleanUsername.lowercase()
+
+                if (oldUsername.isNotBlank() && cleanUsername.isBlank()) {
+                    throw IllegalArgumentException("Username must be 2–32 characters using letters, numbers, '.' or '_'.")
+                }
+
+                val newClaimRef = if (newLower.isNotBlank()) {
+                    db.collection(USERNAMES_COLLECTION).document(newLower)
+                } else null
+                val oldClaimRef = if (oldLower.isNotBlank() && oldLower != newLower) {
+                    db.collection(USERNAMES_COLLECTION).document(oldLower)
+                } else null
+
+                val newClaimSnap = newClaimRef?.let { tx.get(it) }
+                val oldClaimSnap = oldClaimRef?.let { tx.get(it) }
+
+                if (newClaimSnap != null && newClaimSnap.exists()) {
+                    val ownerUid = newClaimSnap.getString("uid").orEmpty()
+                    if (ownerUid.isNotBlank() && ownerUid != uid) {
+                        throw IllegalStateException("Username @$cleanUsername is already taken.")
+                    }
+                }
+
+                val oldTs = (userSnap.get("usernameChangeTimestamps") as? List<*>)
+                    ?.mapNotNull { (it as? Number)?.toLong() }
+                    .orEmpty()
+                val now = maxOf(System.currentTimeMillis(), oldTs.lastOrNull() ?: 0L)
+
+                val nextTs: List<Long> = when {
+                    cleanUsername == oldUsername -> oldTs
+                    oldUsername.isBlank() && cleanUsername.isNotBlank() -> oldTs
+                    oldTs.size < UserProfile.MAX_USERNAME_CHANGES_PER_MONTH -> oldTs + now
+                    else -> {
+                        val cutoff = now - USERNAME_WINDOW_MS
+                        if (oldTs[0] >= cutoff) {
+                            val waitMs = (oldTs[0] + USERNAME_WINDOW_MS - now).coerceAtLeast(1L)
+                            val dayMs = 24L * 60L * 60L * 1000L
+                            val waitDays = ((waitMs + dayMs - 1L) / dayMs).toInt().coerceAtLeast(1)
+                            throw IllegalStateException(
+                                "You can only change your username 3 times in a month. Try again in $waitDays day(s)."
+                            )
+                        }
+                        listOf(oldTs[1], oldTs[2], now)
+                    }
+                }
+
+                if (!userSnap.exists()) {
+                    val safeEmail = fallbackEmail.trim().takeIf { it.length >= 3 } ?: "$uid@esosa.chat"
+                    val payload = hashMapOf<String, Any?>(
+                        "userId" to uid,
+                        "displayName" to resolvedDisplayName,
+                        "email" to safeEmail.take(150),
+                        "username" to cleanUsername.takeIf { it.isNotBlank() },
+                        "bio" to cleanBio,
+                        "avatarKey" to avatarKey?.takeIf { it.isNotBlank() }?.take(64),
+                        "phoneNumber" to phoneNumber?.takeIf { it.isNotBlank() }?.take(40),
+                        "notificationsEnabled" to true,
+                        "usernameChangeTimestamps" to emptyList<Long>(),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ).filterValues { it != null }
+                    tx.set(userRef, payload)
+                } else {
+                    val updates = linkedMapOf<String, Any>(
+                        "displayName" to resolvedDisplayName,
+                        "bio" to cleanBio,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (cleanUsername.isNotBlank() || oldUsername.isNotBlank()) {
+                        updates["username"] = cleanUsername
+                    }
+                    if (nextTs != oldTs) {
+                        updates["usernameChangeTimestamps"] = nextTs
+                    }
+                    avatarKey?.takeIf { it.isNotBlank() }?.let { updates["avatarKey"] = it.take(64) }
+                    phoneNumber?.takeIf { it.isNotBlank() }?.let { updates["phoneNumber"] = it.take(40) }
+                    tx.update(userRef, updates)
+                }
+
+                if (newClaimRef != null && cleanUsername.isNotBlank()) {
+                    tx.set(
+                        newClaimRef,
+                        mapOf(
+                            "uid" to uid,
+                            "username" to cleanUsername,
+                            "displayName" to resolvedDisplayName,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                if (oldClaimRef != null && oldClaimSnap != null && oldClaimSnap.exists() && oldClaimSnap.getString("uid") == uid) {
+                    tx.delete(oldClaimRef)
+                }
+
+                UsernameUpdateOutcome(
+                    displayName = resolvedDisplayName,
+                    username = cleanUsername,
+                    bio = cleanBio,
+                    timestamps = nextTs
+                )
+            }.await()
+            Result.success(outcome)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, path, auth)
             Result.failure(e)
         }
     }
@@ -155,6 +372,12 @@ open class FirestoreChatSyncService(
             val cleanTitle = room.title.trim().take(80).ifBlank { "New Chat" }
             val cleanTopic = room.topic.trim().take(160)
             val cleanCode = room.roomCode.trim().take(16)
+            val resolvedMembers = room.memberUids
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .ifEmpty { listOf(uid) }
+                .let { if (uid in it) it else listOf(uid) + it }
+                .distinct()
             val payload = hashMapOf<String, Any?>(
                 "title" to cleanTitle,
                 "topic" to cleanTopic,
@@ -166,7 +389,7 @@ open class FirestoreChatSyncService(
                 "adminNames" to room.adminNames.take(25),
                 "roomCode" to cleanCode,
                 "ownerId" to uid,
-                "memberUids" to listOf(uid),
+                "memberUids" to resolvedMembers,
                 "lastMessageText" to room.lastMessageText.take(500),
                 "lastMessageSenderName" to room.lastMessageSenderName.take(80),
                 "lastMessageAt" to FieldValue.serverTimestamp(),
@@ -190,6 +413,113 @@ open class FirestoreChatSyncService(
             throw e
         } catch (e: Exception) {
             FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, roomPath, auth)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun findOrCreateDirectRoom(
+        uid: String,
+        targetUid: String?,
+        targetHandle: String,
+        targetDisplayName: String,
+        currentDisplayName: String,
+        roomCode: String
+    ): Result<ChatRoom> {
+        val cleanHandle = targetHandle.trim().removePrefix("@").take(80)
+        val candidateTargetUid = targetUid?.trim()?.takeIf {
+            it.isNotBlank() && it != cleanHandle && it != "local_me"
+        } ?: resolveUidByUsername(cleanHandle)
+
+        if (candidateTargetUid == uid) {
+            return Result.failure(IllegalArgumentException("You cannot send a direct message to yourself."))
+        }
+
+        val cleanTargetTitle = targetDisplayName.trim()
+            .ifBlank { cleanHandle.ifBlank { "Direct Message" } }
+            .take(80)
+
+        val deterministicId = if (candidateTargetUid != null) {
+            val first = minOf(uid, candidateTargetUid).replace(Regex("[^a-zA-Z0-9_-]"), "_").take(48)
+            val second = maxOf(uid, candidateTargetUid).replace(Regex("[^a-zA-Z0-9_-]"), "_").take(48)
+            "dm_${first}_${second}"
+        } else {
+            val safeUid = uid.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(32)
+            val safePeer = cleanHandle.lowercase().replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "peer" }.take(48)
+            "dm_${safeUid}_${safePeer}"
+        }
+
+        return try {
+            val existingSnap = db.collection(ROOMS_COLLECTION).document(deterministicId).get().await()
+            if (existingSnap.exists()) {
+                val dto = FirestoreSnapshotMappers.parseChatRoom(existingSnap)
+                if (dto != null && uid in dto.memberUids) {
+                    val created = FirestoreSnapshotMappers.timestampToMillis(dto.createdAt, System.currentTimeMillis())
+                    val lastAt = FirestoreSnapshotMappers.timestampToMillis(dto.lastMessageAt, created)
+                    val updated = FirestoreSnapshotMappers.timestampToMillis(dto.updatedAt, lastAt)
+                    return Result.success(
+                        ChatRoom(
+                            id = dto.id,
+                            title = dto.title,
+                            topic = dto.topic,
+                            chatKind = ChatKind.fromId(dto.chatKind),
+                            roomCode = dto.roomCode,
+                            ownerId = dto.ownerId,
+                            memberUids = dto.memberUids,
+                            memberCount = maxOf(dto.memberUids.size, dto.memberNames.size, 1),
+                            lastMessageText = dto.lastMessageText,
+                            lastMessageSenderName = dto.lastMessageSenderName,
+                            lastMessageAtMillis = lastAt,
+                            createdAtMillis = created,
+                            updatedAtMillis = updated,
+                            handle = dto.handle,
+                            isOnline = true,
+                            onlineStatusText = "online",
+                            memberNames = dto.memberNames,
+                            adminNames = dto.adminNames,
+                            isPublic = dto.isPublic
+                        )
+                    )
+                }
+            }
+
+            val now = System.currentTimeMillis()
+            val membersUids = if (candidateTargetUid != null) {
+                listOf(uid, candidateTargetUid)
+            } else {
+                listOf(uid)
+            }
+            val memberNames = listOf(
+                currentDisplayName.trim().ifBlank { "You" }.take(40),
+                cleanTargetTitle.take(40)
+            ).distinct()
+            val handleLabel = if (cleanHandle.isNotBlank()) "@$cleanHandle" else cleanTargetTitle
+            val newRoom = ChatRoom(
+                id = deterministicId,
+                title = cleanTargetTitle,
+                topic = handleLabel.take(160),
+                chatKind = ChatKind.DIRECT,
+                roomCode = roomCode.take(16).ifBlank { "DMCHAT" },
+                ownerId = uid,
+                memberUids = membersUids,
+                memberCount = maxOf(membersUids.size, memberNames.size),
+                lastMessageText = "Direct chat started",
+                lastMessageSenderName = "",
+                lastMessageAtMillis = now,
+                createdAtMillis = now,
+                updatedAtMillis = now,
+                handle = cleanHandle.ifBlank { cleanTargetTitle }.take(120),
+                isOnline = true,
+                onlineStatusText = "online",
+                memberNames = memberNames,
+                adminNames = emptyList(),
+                isPublic = false
+            )
+            createRoomAndInvite(uid, newRoom).getOrThrow()
+            Result.success(newRoom)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "$ROOMS_COLLECTION/$deterministicId", auth)
             Result.failure(e)
         }
     }
@@ -552,13 +882,16 @@ open class FirestoreChatSyncService(
 
     companion object {
         const val USERS_COLLECTION = "users"
+        const val USERNAMES_COLLECTION = "usernames"
         const val ROOMS_COLLECTION = "rooms"
         const val INVITES_COLLECTION = "invites"
         const val MESSAGES_COLLECTION = "messages"
         const val TYPING_COLLECTION = "typing"
         internal const val TYPING_STALE_WINDOW_MS = 20_000L
         private const val TYPING_EXPIRY_POLL_MS = 2_500L
+        private const val USERNAME_WINDOW_MS = UserProfile.USERNAME_CHANGE_WINDOW_MILLIS
         private val ROOM_CODE_REGEX = Regex("^[A-Za-z0-9_\\-]+$")
+        private val USERNAME_KEY_REGEX = Regex("^[a-z0-9._\\-]{2,32}$")
         private val ALLOWED_MESSAGE_TYPES = setOf("text", "image", "voice", "document", "sticker", "gif")
 
         internal fun filterActiveTypers(

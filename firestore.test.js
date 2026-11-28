@@ -961,19 +961,21 @@ test("Storage usage dashboard metrics and moderator-only warning threshold contr
   await assertFails(aliceDb.collection("storage_usage").doc("global").delete());
 });
 
-test("Username 1-time lock, author metadata sync on posts/stories, and post reporting to moderator", async () => {
+test("Username 3-per-month quota, unique /usernames registry, 2-member DM rooms, multi-photo posts, and moderation reports", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const now = new Date(Date.now() - 2000);
+  const tNow = Date.now() - 5000;
+  const THIRTY_ONE_DAYS_MS = 31 * 24 * 60 * 60 * 1000;
 
-  // Alice creates profile, updates username once (locks hasUpdatedUsername=true), then second change fails
+  // 1. Alice creates profile with empty username (no default), sets first username cleanly without burning quota
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).set({
       userId: ALICE_UID,
       displayName: "Alice Creator",
       email: "alice@example.com",
       username: "",
-      hasUpdatedUsername: false,
+      usernameChangeTimestamps: [],
       notificationsEnabled: true,
       createdAt: now,
       updatedAt: now,
@@ -982,34 +984,132 @@ test("Username 1-time lock, author metadata sync on posts/stories, and post repo
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       username: "alice_real",
-      hasUpdatedUsername: true,
+      usernameChangeTimestamps: [],
+      updatedAt: new Date(Date.now() - 1800),
+    })
+  );
+
+  // Alice reserves "alice_real" in /usernames; Bob cannot hijack or overwrite "alice_real"
+  await assertSucceeds(
+    aliceDb.collection("usernames").doc("alice_real").set({
+      uid: ALICE_UID,
+      username: "alice_real",
+      displayName: "Alice Creator",
+      updatedAt: new Date(Date.now() - 1700),
+    })
+  );
+  await assertFails(
+    bobDb.collection("usernames").doc("alice_real").set({
+      uid: BOB_UID,
+      username: "alice_real",
+      updatedAt: new Date(Date.now() - 1600),
+    })
+  );
+  await assertFails(bobDb.collection("usernames").doc("alice_real").delete());
+
+  // 2. Alice updates username 3 times inside 30 days -> 4th fails until oldest timestamp expires (>30 days)
+  const ts1 = tNow - 3000;
+  const ts2 = tNow - 2000;
+  const ts3 = tNow - 1000;
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      username: "alice_v2",
+      usernameChangeTimestamps: [ts1],
       updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      username: "alice_v3",
+      usernameChangeTimestamps: [ts1, ts2],
+      updatedAt: new Date(Date.now() - 1400),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      username: "alice_v4",
+      usernameChangeTimestamps: [ts1, ts2, ts3],
+      updatedAt: new Date(Date.now() - 1300),
+    })
+  );
+  // 4th edit within 30 days fails even if trying to rotate or reset list
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      username: "alice_v5",
+      usernameChangeTimestamps: [ts2, ts3, tNow],
+      updatedAt: new Date(Date.now() - 1200),
     })
   );
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
-      username: "alice_second",
-      hasUpdatedUsername: true,
-      updatedAt: new Date(Date.now() - 1000),
+      username: "alice_v5",
+      usernameChangeTimestamps: [],
+      updatedAt: new Date(Date.now() - 1200),
     })
   );
 
-  // Grant Bob moderator role
+  // Seed Bob with 3 edits where oldest is >30 days ago -> Bob can rotate to a new edit cleanly
+  const oldTs = tNow - THIRTY_ONE_DAYS_MS;
   await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("users").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Bob Tester",
+      email: "bob@example.com",
+      username: "bob_old",
+      usernameChangeTimestamps: [oldTs, ts2, ts3],
+      notificationsEnabled: true,
+      createdAt: now,
+      updatedAt: now,
+    });
     await context.firestore().collection("moderators").doc(BOB_UID).set({
       assignedBy: "console-admin",
     });
   });
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).update({
+      username: "bob_fresh",
+      usernameChangeTimestamps: [ts2, ts3, tNow],
+      updatedAt: new Date(Date.now() - 1100),
+    })
+  );
 
-  // Alice creates a post and story
+  // 3. Direct Message room creation with 2 distinct memberUids succeeds; Bob can read and message in it
+  const dmId = `dm_${ALICE_UID}_${BOB_UID}`;
+  await assertSucceeds(aliceDb.collection("rooms").doc(dmId).get()); // non-existent check allowed
+  await assertSucceeds(
+    aliceDb.collection("rooms").doc(dmId).set({
+      title: "Bob Tester",
+      topic: "@bob_fresh",
+      chatKind: "direct",
+      handle: "bob_fresh",
+      roomCode: "DM1234",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: ["Alice Creator", "Bob Tester"],
+      lastMessageText: "Direct chat started",
+      lastMessageSenderName: "",
+      lastMessageAt: now,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(bobDb.collection("rooms").doc(dmId).get());
+
+  // 4. Alice creates a multi-photo carousel post (imageUrls + storagePaths), author syncs displayName, Moderator Bob moderates
   await assertSucceeds(
     aliceDb.collection("posts").doc("post_sync_1").set({
       authorId: ALICE_UID,
-      authorUsername: "alice_real",
+      authorUsername: "alice_v4",
       authorDisplayName: "Alice Creator",
       mediaType: "photo",
-      imageUrl: "https://firebasestorage.googleapis.com/v0/b/demo.appspot.com/o/p.jpg",
-      caption: "Hello Esosa",
+      imageUrl: "https://firebasestorage.googleapis.com/v0/b/demo.appspot.com/o/p1.webp",
+      imageUrls: [
+        "https://firebasestorage.googleapis.com/v0/b/demo.appspot.com/o/p1.webp",
+        "https://firebasestorage.googleapis.com/v0/b/demo.appspot.com/o/p2.webp",
+      ],
+      storagePath: "media/u1/p1.webp",
+      storagePaths: ["media/u1/p1.webp", "media/u1/p2.webp"],
+      caption: "Carousel Esosa",
       likedByUids: [],
       commentCount: 0,
       createdAt: now,
@@ -1018,7 +1118,7 @@ test("Username 1-time lock, author metadata sync on posts/stories, and post repo
   await assertSucceeds(
     aliceDb.collection("stories").doc("story_sync_1").set({
       authorId: ALICE_UID,
-      authorUsername: "alice_real",
+      authorUsername: "alice_v4",
       caption: "Story hello",
       viewedByUids: [],
       createdAt: now,
@@ -1028,13 +1128,13 @@ test("Username 1-time lock, author metadata sync on posts/stories, and post repo
   // Author syncs updated displayName/username across posts and stories; Bob cannot sync Alice's post
   await assertSucceeds(
     aliceDb.collection("posts").doc("post_sync_1").update({
-      authorUsername: "alice_real",
+      authorUsername: "alice_v4",
       authorDisplayName: "Alice Updated Name",
     })
   );
   await assertSucceeds(
     aliceDb.collection("stories").doc("story_sync_1").update({
-      authorUsername: "alice_real",
+      authorUsername: "alice_v4",
     })
   );
   await assertFails(
@@ -1048,11 +1148,11 @@ test("Username 1-time lock, author metadata sync on posts/stories, and post repo
     aliceDb.collection("post_reports").doc("report_1").set({
       postId: "post_sync_1",
       postAuthorId: ALICE_UID,
-      postAuthorUsername: "alice_real",
+      postAuthorUsername: "alice_v4",
       postMediaType: "photo",
-      postCaption: "Hello Esosa",
+      postCaption: "Carousel Esosa",
       reporterUid: ALICE_UID,
-      reporterUsername: "alice_real",
+      reporterUsername: "alice_v4",
       reason: "Spam or misleading",
       details: "Duplicate promo post",
       status: "pending",
@@ -1076,4 +1176,5 @@ test("Username 1-time lock, author metadata sync on posts/stories, and post repo
   // Moderator Bob can delete the reported post
   await assertSucceeds(bobDb.collection("posts").doc("post_sync_1").delete());
 });
+
 

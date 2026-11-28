@@ -20,34 +20,34 @@ enum class ImageCompressionPreset(
     FEED_POST(
         label = "feed_post",
         maxDimension = 1440,
-        minDimension = 960,
-        targetMaxBytes = 850_000,
+        minDimension = 1080,
+        targetMaxBytes = 320_000,
         hardMaxBytes = 9_500_000,
-        qualitySteps = listOf(82, 74, 64, 56)
+        qualitySteps = listOf(86, 82, 78)
     ),
     STORY(
         label = "story",
         maxDimension = 1280,
-        minDimension = 864,
-        targetMaxBytes = 700_000,
+        minDimension = 960,
+        targetMaxBytes = 280_000,
         hardMaxBytes = 9_500_000,
-        qualitySteps = listOf(80, 72, 62, 54)
+        qualitySteps = listOf(84, 80, 76)
     ),
     CHAT_PHOTO(
         label = "chat_photo",
         maxDimension = 1280,
-        minDimension = 864,
-        targetMaxBytes = 700_000,
+        minDimension = 960,
+        targetMaxBytes = 260_000,
         hardMaxBytes = 9_500_000,
-        qualitySteps = listOf(80, 72, 62, 54)
+        qualitySteps = listOf(84, 80, 76)
     ),
     PROFILE_AVATAR(
         label = "profile_avatar",
         maxDimension = 512,
-        minDimension = 320,
-        targetMaxBytes = 180_000,
+        minDimension = 384,
+        targetMaxBytes = 90_000,
         hardMaxBytes = 2_000_000,
-        qualitySteps = listOf(82, 72, 62)
+        qualitySteps = listOf(86, 80, 76)
     )
 }
 
@@ -109,46 +109,41 @@ object ImageCompressionUtil {
         val hardCap = (maxBytesOverride ?: preset.hardMaxBytes).coerceAtLeast(64_000)
         val targetCap = minOf(preset.targetMaxBytes, hardCap)
 
-        val dimSteps = listOf(
-            maxDim,
-            minOf(maxDim, 1080),
-            minOf(maxDim, preset.minDimension)
-        ).distinct()
+        val minDim = minOf(maxDim, preset.minDimension)
 
         val attemptPlan = buildList {
-            preset.qualitySteps.forEachIndexed { idx, quality ->
-                val dim = if (idx < dimSteps.size) dimSteps[idx] else dimSteps.last()
-                add(dim to quality)
-            }
-            add(dimSteps.last() to preset.qualitySteps.last())
+            val highQ = preset.qualitySteps.firstOrNull() ?: 84
+            val midQ = preset.qualitySteps.getOrNull(1) ?: 80
+            val floorQ = preset.qualitySteps.lastOrNull() ?: 76
+            add(maxDim to highQ)
+            add(maxDim to midQ)
+            add(minDim to midQ)
+            add(minDim to floorQ)
         }.distinct()
 
         val formatSequence = when (preferredFormat) {
-            SupportedImageFormat.PNG -> listOf(
-                SupportedImageFormat.PNG,
-                SupportedImageFormat.WEBP,
-                SupportedImageFormat.JPEG
-            )
+            SupportedImageFormat.PNG -> if (bitmap.hasAlpha()) {
+                listOf(SupportedImageFormat.WEBP, SupportedImageFormat.JPEG)
+            } else {
+                listOf(SupportedImageFormat.WEBP, SupportedImageFormat.JPEG)
+            }
             SupportedImageFormat.WEBP -> listOf(
                 SupportedImageFormat.WEBP,
                 SupportedImageFormat.JPEG
             )
-            SupportedImageFormat.JPEG -> listOf(SupportedImageFormat.JPEG)
+            SupportedImageFormat.JPEG -> listOf(
+                SupportedImageFormat.WEBP,
+                SupportedImageFormat.JPEG
+            )
         }
 
         var bestCandidateBytes: ByteArray? = null
-        var bestCandidateFormat: SupportedImageFormat = SupportedImageFormat.JPEG
+        var bestCandidateFormat: SupportedImageFormat = SupportedImageFormat.WEBP
         var bestWidth = bitmap.width
         var bestHeight = bitmap.height
 
         for (targetFormat in formatSequence) {
-            val stepsForFormat = if (targetFormat == SupportedImageFormat.PNG) {
-                dimSteps.map { it to 100 }
-            } else {
-                attemptPlan
-            }
-
-            for ((dim, quality) in stepsForFormat) {
+            for ((dim, quality) in attemptPlan) {
                 val scaled = scaleDownIfNeeded(bitmap, dim)
                 val encodedWidth = scaled.width
                 val encodedHeight = scaled.height
@@ -190,12 +185,12 @@ object ImageCompressionUtil {
         }
 
         val chosenBytes = bestCandidateBytes ?: run {
-            val fallbackScaled = scaleDownIfNeeded(bitmap, preset.minDimension.coerceAtMost(maxDim))
+            val fallbackScaled = scaleDownIfNeeded(bitmap, minDim)
             bestWidth = fallbackScaled.width
             bestHeight = fallbackScaled.height
             try {
                 ByteArrayOutputStream().use { out ->
-                    if (!fallbackScaled.compress(Bitmap.CompressFormat.JPEG, 52, out)) {
+                    if (!fallbackScaled.compress(SupportedImageFormat.WEBP.bitmapCompressFormat(), 74, out)) {
                         throw IllegalStateException("Could not compress image for upload.")
                     }
                     out.toByteArray()
@@ -205,7 +200,7 @@ object ImageCompressionUtil {
             }
         }
 
-        val chosenFormat = if (bestCandidateBytes != null) bestCandidateFormat else SupportedImageFormat.JPEG
+        val chosenFormat = if (bestCandidateBytes != null) bestCandidateFormat else SupportedImageFormat.WEBP
         return writeCompressedFile(
             context = context,
             bytes = chosenBytes,

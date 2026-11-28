@@ -55,6 +55,7 @@ class LocalProfilePreferences(context: Context) {
             editor.putString(KEY_USERNAME, DEFAULT_USERNAME)
                 .putString(KEY_BIO, DEFAULT_BIO)
                 .putBoolean(KEY_HAS_UPDATED_USERNAME, false)
+                .remove(KEY_USERNAME_CHANGE_TIMESTAMPS)
                 .remove(KEY_USER_ROLE)
         }
         editor.apply()
@@ -94,6 +95,7 @@ class LocalProfilePreferences(context: Context) {
             editor.putString(KEY_USERNAME, DEFAULT_USERNAME)
                 .putString(KEY_BIO, DEFAULT_BIO)
                 .putBoolean(KEY_HAS_UPDATED_USERNAME, false)
+                .remove(KEY_USERNAME_CHANGE_TIMESTAMPS)
         }
         dto.username?.let { editor.putString(KEY_USERNAME, sanitizeUsername(it)) }
         dto.bio?.let { editor.putString(KEY_BIO, it.take(140)) }
@@ -104,6 +106,9 @@ class LocalProfilePreferences(context: Context) {
         dto.role?.takeIf { it.isNotBlank() }?.let { editor.putString(KEY_USER_ROLE, it) }
         if (dto.hasUpdatedUsername) {
             editor.putBoolean(KEY_HAS_UPDATED_USERNAME, true)
+        }
+        if (dto.usernameChangeTimestamps.isNotEmpty() || isNewUser) {
+            editor.putString(KEY_USERNAME_CHANGE_TIMESTAMPS, encodeTimestamps(dto.usernameChangeTimestamps))
         }
         if (isNewUser && current.twoStepPinEnabled) {
             editor.putBoolean(KEY_TWO_STEP_ENABLED, false).putString(KEY_TWO_STEP_PIN, "")
@@ -131,7 +136,8 @@ class LocalProfilePreferences(context: Context) {
             .putString(KEY_USERNAME, cleanUsername)
             .putString(KEY_BIO, cleanBio)
             .putString(KEY_AVATAR_KEY, avatarKey.ifBlank { "default" })
-            .putBoolean(KEY_HAS_UPDATED_USERNAME, cleanUsername.isNotBlank())
+            .putBoolean(KEY_HAS_UPDATED_USERNAME, false)
+            .remove(KEY_USERNAME_CHANGE_TIMESTAMPS)
             .apply()
         _profileFlow.value = readProfile()
     }
@@ -156,6 +162,7 @@ class LocalProfilePreferences(context: Context) {
             .remove(KEY_PHOTO_URL)
             .remove(KEY_PHONE_OR_EMAIL)
             .remove(KEY_HAS_UPDATED_USERNAME)
+            .remove(KEY_USERNAME_CHANGE_TIMESTAMPS)
             .remove(KEY_TWO_STEP_ENABLED)
             .remove(KEY_TWO_STEP_PIN)
             .apply()
@@ -181,19 +188,24 @@ class LocalProfilePreferences(context: Context) {
         _profileFlow.value = readProfile()
     }
 
-    fun updateUsername(username: String) {
+    fun updateUsername(username: String, nowMillis: Long = System.currentTimeMillis()) {
         val current = readProfile()
         val cleaned = sanitizeUsername(username)
-        if (current.hasUpdatedUsername && cleaned != current.username) {
+        if (cleaned.isBlank() || cleaned == current.username) {
             return
         }
-        if (!current.hasUpdatedUsername && cleaned.isBlank()) {
+        if (!current.canChangeUsername(nowMillis)) {
             return
         }
-        val updatedOnce = current.hasUpdatedUsername || (cleaned != current.username && cleaned.isNotBlank())
+        val nextTimestamps = current.nextUsernameChangeTimestamps(cleaned, nowMillis)
+        updateUsernameWithTimestamps(cleaned, nextTimestamps)
+    }
+
+    fun updateUsernameWithTimestamps(username: String, timestamps: List<Long>) {
+        val cleaned = sanitizeUsername(username)
         prefs.edit()
             .putString(KEY_USERNAME, cleaned)
-            .putBoolean(KEY_HAS_UPDATED_USERNAME, updatedOnce)
+            .putString(KEY_USERNAME_CHANGE_TIMESTAMPS, encodeTimestamps(timestamps))
             .apply()
         _profileFlow.value = readProfile()
     }
@@ -310,8 +322,28 @@ class LocalProfilePreferences(context: Context) {
             defaultDisappearSeconds = prefs.getInt(KEY_DEFAULT_DISAPPEAR_SEC, 0),
             role = prefs.getString(KEY_USER_ROLE, UserProfile.ROLE_MEMBER)
                 ?.takeIf { it.isNotBlank() } ?: UserProfile.ROLE_MEMBER,
-            hasUpdatedUsername = prefs.getBoolean(KEY_HAS_UPDATED_USERNAME, false)
+            hasUpdatedUsername = prefs.getBoolean(KEY_HAS_UPDATED_USERNAME, false),
+            usernameChangeTimestamps = decodeTimestamps(prefs.getString(KEY_USERNAME_CHANGE_TIMESTAMPS, null))
         )
+    }
+
+    private fun encodeTimestamps(timestamps: List<Long>): String {
+        val arr = JSONArray()
+        timestamps.forEach { arr.put(it) }
+        return arr.toString()
+    }
+
+    private fun decodeTimestamps(raw: String?): List<Long> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val value = arr.optLong(i, -1L)
+                    if (value > 0L) add(value)
+                }
+            }
+        }.getOrElse { emptyList() }
     }
 
     private fun readSessions(): List<ActiveSession> {
@@ -396,6 +428,7 @@ class LocalProfilePreferences(context: Context) {
         private const val KEY_USER_ROLE = "user_role"
         private const val KEY_ACTIVE_SESSIONS = "active_sessions_json"
         private const val KEY_HAS_UPDATED_USERNAME = "has_updated_username"
+        private const val KEY_USERNAME_CHANGE_TIMESTAMPS = "username_change_timestamps"
         private const val DEFAULT_NAME = ""
         private const val DEFAULT_USERNAME = ""
         private const val DEFAULT_BIO = ""

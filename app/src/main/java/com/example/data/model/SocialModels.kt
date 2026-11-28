@@ -28,8 +28,10 @@ data class SocialPost(
     val authorPhotoUrl: String = "",
     val mediaType: SocialMediaType = SocialMediaType.PHOTO,
     val imageUrl: String = "",
+    val imageUrls: List<String> = emptyList(),
     val videoUrl: String = "",
     val storagePath: String? = null,
+    val storagePaths: List<String> = emptyList(),
     val caption: String = "",
     val location: String = "",
     val audioLabel: String = "",
@@ -47,6 +49,16 @@ data class SocialPost(
             imageUrl.contains(".mov", ignoreCase = true) ||
             imageUrl.contains(".webm", ignoreCase = true) ||
             imageUrl.contains(".m3u8", ignoreCase = true)
+
+    val displayImageUrls: List<String>
+        get() {
+            val cleaned = imageUrls.filter { it.isNotBlank() }
+            if (cleaned.isNotEmpty()) return cleaned
+            return listOfNotNull(imageUrl.takeIf { it.isNotBlank() })
+        }
+
+    val isCarousel: Boolean
+        get() = !hasVideo && displayImageUrls.size > 1
 }
 
 data class MediaCropSpec(

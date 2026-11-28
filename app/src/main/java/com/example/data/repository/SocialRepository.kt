@@ -78,17 +78,48 @@ class SocialRepository(
         taggedUsernames: List<String> = emptyList(),
         onProgress: (Float) -> Unit
     ) {
-        val user = auth.currentUser ?: throw IllegalStateException("Please sign in with Google to post.")
+        publishPostOrReel(
+            imageUris = listOf(imageUri),
+            mediaType = mediaType,
+            caption = caption,
+            location = location,
+            audioLabel = audioLabel,
+            aspectRatio = aspectRatio,
+            isVideo = isVideo,
+            cropSpec = cropSpec,
+            filter = filter,
+            taggedUsernames = taggedUsernames,
+            onProgress = onProgress
+        )
+    }
+
+    suspend fun publishPostOrReel(
+        imageUris: List<Uri>,
+        mediaType: SocialMediaType,
+        caption: String,
+        location: String,
+        audioLabel: String,
+        aspectRatio: Float,
+        isVideo: Boolean = false,
+        cropSpec: MediaCropSpec = MediaCropSpec(targetAspectRatio = aspectRatio),
+        filter: PostFilter = PostFilter.NORMAL,
+        taggedUsernames: List<String> = emptyList(),
+        onProgress: (Float) -> Unit
+    ) {
+        val limitedUris = imageUris.take(10)
+        require(limitedUris.isNotEmpty()) { "Select at least one photo or video." }
+        val user = auth.currentUser ?: throw IllegalStateException("Please sign in to post.")
         val uid = user.uid
         val profile = profilePreferences.getProfile()
         val username = resolveUsername(profile.username, profile.displayName, user.email, uid)
         val displayName = profile.displayName.ifBlank { user.displayName ?: username }
         val photoUrl = profile.photoUrl.ifBlank { user.photoUrl?.toString().orEmpty() }
         val postId = "post_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
+        val primaryUri = limitedUris.first()
 
         val effectiveAspectRatio = cropSpec.targetAspectRatio.coerceIn(0.5f, 2.0f)
         val resolvedIsVideo = isVideo || withContext(Dispatchers.IO) {
-            CameraPhotoHelper.isVideoUri(appContext, imageUri)
+            CameraPhotoHelper.isVideoUri(appContext, primaryUri)
         }
 
         if (resolvedIsVideo) {
@@ -96,7 +127,7 @@ class SocialRepository(
             val posterBytes = withContext(Dispatchers.IO) {
                 CameraPhotoHelper.extractVideoThumbnailJpegBytes(
                     context = appContext,
-                    videoUri = imageUri,
+                    videoUri = primaryUri,
                     filter = filter
                 )
             }
@@ -118,7 +149,7 @@ class SocialRepository(
 
             onProgress(0.35f)
             val preparedVideo = withContext(Dispatchers.IO) {
-                CameraPhotoHelper.prepareUploadVideoFile(appContext, imageUri)
+                CameraPhotoHelper.prepareUploadVideoFile(appContext, primaryUri)
             }
             val uploadedVideo = try {
                 photoStorageService.uploadSocialVideoFile(
@@ -148,27 +179,38 @@ class SocialRepository(
                 aspectRatio = effectiveAspectRatio
             )
         } else {
-            onProgress(0.08f)
-            val preparedImage = withContext(Dispatchers.IO) {
-                CameraPhotoHelper.prepareUploadImageFile(
-                    context = appContext,
-                    uri = imageUri,
-                    cropSpec = cropSpec,
-                    filter = filter,
-                    preset = ImageCompressionPreset.FEED_POST
-                )
-            }
-            val uploaded = try {
-                onProgress(0.15f)
-                photoStorageService.uploadSocialMediaFile(
-                    uid = uid,
-                    mediaId = postId,
-                    prefix = if (mediaType == SocialMediaType.REEL) "reel" else "post",
-                    preparedFile = preparedImage,
-                    onProgress = onProgress
-                )
-            } finally {
-                preparedImage.file.delete()
+            val uploadedUrls = mutableListOf<String>()
+            val uploadedPaths = mutableListOf<String>()
+            val totalCount = limitedUris.size
+            val prefix = if (mediaType == SocialMediaType.REEL) "reel" else "post"
+
+            onProgress(0.06f)
+            limitedUris.forEachIndexed { index, uri ->
+                val slice = 0.88f / totalCount
+                val sliceStart = 0.08f + index * slice
+                val preparedImage = withContext(Dispatchers.IO) {
+                    CameraPhotoHelper.prepareUploadImageFile(
+                        context = appContext,
+                        uri = uri,
+                        cropSpec = cropSpec,
+                        filter = filter,
+                        preset = ImageCompressionPreset.FEED_POST
+                    )
+                }
+                val uploaded = try {
+                    onProgress((sliceStart + slice * 0.15f).coerceAtMost(0.95f))
+                    photoStorageService.uploadSocialMediaFile(
+                        uid = uid,
+                        mediaId = if (totalCount == 1) postId else "${postId}_$index",
+                        prefix = prefix,
+                        preparedFile = preparedImage,
+                        onProgress = { p -> onProgress((sliceStart + p * slice).coerceAtMost(0.96f)) }
+                    )
+                } finally {
+                    preparedImage.file.delete()
+                }
+                uploadedUrls += uploaded.downloadUrl
+                uploaded.storagePath?.takeIf { it.isNotBlank() }?.let { uploadedPaths += it }
             }
 
             socialService.createPost(
@@ -178,8 +220,10 @@ class SocialRepository(
                 authorDisplayName = displayName,
                 authorPhotoUrl = photoUrl,
                 mediaType = mediaType,
-                imageUrl = uploaded.downloadUrl,
-                storagePath = uploaded.storagePath,
+                imageUrl = uploadedUrls.first(),
+                imageUrls = if (uploadedUrls.size > 1) uploadedUrls else emptyList(),
+                storagePath = uploadedPaths.firstOrNull(),
+                storagePaths = if (uploadedPaths.size > 1) uploadedPaths else emptyList(),
                 caption = caption.trim(),
                 location = location.trim(),
                 audioLabel = audioLabel.trim(),
@@ -391,8 +435,13 @@ class SocialRepository(
 
     suspend fun deletePost(post: SocialPost) {
         socialService.deletePost(post.id)
-        runCatching {
-            photoStorageService.deletePhotoIfOwned(post.storagePath)
+        val pathsToDelete = (listOfNotNull(post.storagePath) + post.storagePaths)
+            .filter { it.isNotBlank() }
+            .distinct()
+        pathsToDelete.forEach { path ->
+            runCatching {
+                photoStorageService.deletePhotoIfOwned(path)
+            }
         }
         if (post.videoUrl.isNotBlank() && post.authorId.isNotBlank()) {
             val videoStoragePath = com.example.data.remote.FirestoreMediaBlobService

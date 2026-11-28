@@ -23,6 +23,54 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function isValidUsernameKey(uname) {
+      return uname is string && uname.size() >= 2 && uname.size() <= 32 && uname.matches('^[a-z0-9._\\-]+$');
+    }
+
+    function isValidUsernameTimestampsList(tsList) {
+      return tsList is list && tsList.size() <= 3 &&
+             (tsList.size() < 1 || (tsList[0] is int && tsList[0] >= 0 && tsList[0] <= request.time.toMillis() + 60000)) &&
+             (tsList.size() < 2 || (tsList[1] is int && tsList[1] >= tsList[0] && tsList[1] <= request.time.toMillis() + 60000)) &&
+             (tsList.size() < 3 || (tsList[2] is int && tsList[2] >= tsList[1] && tsList[2] <= request.time.toMillis() + 60000));
+    }
+
+    function canUpdateUsername(existingData, incomingData) {
+      let oldU = existingData.get('username', '');
+      let newU = incomingData.get('username', '');
+      let oldTs = existingData.get('usernameChangeTimestamps', []);
+      let newTs = incomingData.get('usernameChangeTimestamps', oldTs);
+      return isValidUsernameTimestampsList(newTs) && (
+        (
+          newU == oldU &&
+          newTs == oldTs
+        ) || (
+          oldU == '' &&
+          newU.size() >= 2 &&
+          newU.size() <= 32 &&
+          newTs == oldTs
+        ) || (
+          oldU != '' &&
+          newU != oldU &&
+          newU.size() >= 2 &&
+          newU.size() <= 32 &&
+          (
+            (
+              oldTs.size() < 3 &&
+              newTs.size() == oldTs.size() + 1 &&
+              newTs.hasAll(oldTs)
+            ) || (
+              oldTs.size() == 3 &&
+              oldTs[0] < request.time.toMillis() - 2592000000 &&
+              newTs.size() == 3 &&
+              newTs[0] == oldTs[1] &&
+              newTs[1] == oldTs[2] &&
+              newTs[2] >= oldTs[2]
+            )
+          )
+        )
+      );
+    }
+
     function isValidUserProfile(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
@@ -38,6 +86,7 @@ service cloud.firestore {
              (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
              (!('fcmTokens' in data) || (data.fcmTokens is list && data.fcmTokens.size() <= 10)) &&
              (!('role' in data) || data.role in ['member', 'moderator']) &&
+             (!('usernameChangeTimestamps' in data) || isValidUsernameTimestampsList(data.usernameChangeTimestamps)) &&
              (!('hasUpdatedUsername' in data) || data.hasUpdatedUsername is bool) &&
              data.notificationsEnabled is bool &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -175,8 +224,10 @@ service cloud.firestore {
              (!('authorPhotoUrl' in data) || (data.authorPhotoUrl is string && data.authorPhotoUrl.size() <= 2000)) &&
              data.mediaType in ['photo', 'reel'] &&
              data.imageUrl is string && data.imageUrl.size() >= 8 && data.imageUrl.size() <= 2000 && data.imageUrl.matches('^(https://|esosa-media://).*') &&
+             (!('imageUrls' in data) || (data.imageUrls is list && data.imageUrls.size() >= 1 && data.imageUrls.size() <= 10)) &&
              (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() >= 8 && data.videoUrl.size() <= 2000 && data.videoUrl.matches('^(https://|esosa-media://).*'))) &&
              (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 500)) &&
+             (!('storagePaths' in data) || (data.storagePaths is list && data.storagePaths.size() >= 1 && data.storagePaths.size() <= 10)) &&
              data.caption is string && data.caption.size() <= 2200 &&
              (!('location' in data) || (data.location is string && data.location.size() <= 120)) &&
              (!('audioLabel' in data) || (data.audioLabel is string && data.audioLabel.size() <= 120)) &&
@@ -268,8 +319,9 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'email', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'username', 'bio', 'avatarKey', 'phoneNumber', 'authMethod', 'themeMode', 'language', 'fcmToken', 'fcmTokens', 'role', 'hasUpdatedUsername', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'username', 'bio', 'avatarKey', 'phoneNumber', 'authMethod', 'themeMode', 'language', 'fcmToken', 'fcmTokens', 'role', 'usernameChangeTimestamps', 'hasUpdatedUsername', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
                        (!('role' in incoming()) || incoming().role == 'member') &&
+                       (!('usernameChangeTimestamps' in incoming()) || incoming().usernameChangeTimestamps.size() == 0) &&
                        isValidUserProfile(incoming());
 
       allow update: if isSignedIn() &&
@@ -279,11 +331,8 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        (!('role' in incoming()) || incoming().role == existing().get('role', 'member')) &&
-                       (!existing().get('hasUpdatedUsername', false) || (
-                         incoming().get('username', '') == existing().get('username', '') &&
-                         incoming().get('hasUpdatedUsername', false) == true
-                       )) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'username', 'bio', 'avatarKey', 'phoneNumber', 'authMethod', 'themeMode', 'language', 'fcmToken', 'fcmTokens', 'hasUpdatedUsername', 'notificationsEnabled', 'updatedAt']);
+                       canUpdateUsername(existing(), incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'username', 'bio', 'avatarKey', 'phoneNumber', 'authMethod', 'themeMode', 'language', 'fcmToken', 'fcmTokens', 'usernameChangeTimestamps', 'hasUpdatedUsername', 'notificationsEnabled', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
 
@@ -413,7 +462,7 @@ service cloud.firestore {
 
     // 2. Real-Time Chat Rooms
     match /rooms/{roomId} {
-      allow get: if isSignedIn() && isValidId(roomId) && (request.auth.uid in existing().memberUids || existing().ownerId == request.auth.uid);
+      allow get: if isSignedIn() && isValidId(roomId) && (resource == null || request.auth.uid in existing().memberUids || existing().ownerId == request.auth.uid);
       allow list: if isSignedIn() && (request.auth.uid in existing().memberUids);
 
       allow create: if isSignedIn() &&
@@ -421,7 +470,14 @@ service cloud.firestore {
                        isValidRoom(incoming()) &&
                        incoming().ownerId == request.auth.uid &&
                        (request.auth.uid in incoming().memberUids) &&
-                       incoming().memberUids.size() == 1 &&
+                       (
+                         incoming().memberUids.size() == 1 ||
+                         (
+                           incoming().get('chatKind', 'group') == 'direct' &&
+                           incoming().memberUids.size() == 2 &&
+                           incoming().memberUids[0] != incoming().memberUids[1]
+                         )
+                       ) &&
                        incoming().keys().hasAll(['title', 'topic', 'roomCode', 'ownerId', 'memberUids', 'lastMessageText', 'lastMessageSenderName', 'lastMessageAt', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['title', 'topic', 'chatKind', 'handle', 'isPublic', 'disappearingSeconds', 'pinnedMessageId', 'pinnedMessageText', 'memberNames', 'adminNames', 'roomCode', 'ownerId', 'memberUids', 'lastMessageText', 'lastMessageSenderName', 'lastMessageAt', 'createdAt', 'updatedAt']);
 
@@ -583,7 +639,7 @@ service cloud.firestore {
                        incoming().likedByUids.size() == 0 &&
                        incoming().commentCount == 0 &&
                        incoming().keys().hasAll(['authorId', 'authorUsername', 'authorDisplayName', 'mediaType', 'imageUrl', 'caption', 'likedByUids', 'commentCount', 'createdAt']) &&
-                       incoming().keys().hasOnly(['authorId', 'authorUsername', 'authorDisplayName', 'authorPhotoUrl', 'mediaType', 'imageUrl', 'videoUrl', 'storagePath', 'caption', 'location', 'audioLabel', 'taggedUsernames', 'aspectRatio', 'likedByUids', 'commentCount', 'createdAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'authorUsername', 'authorDisplayName', 'authorPhotoUrl', 'mediaType', 'imageUrl', 'imageUrls', 'videoUrl', 'storagePath', 'storagePaths', 'caption', 'location', 'audioLabel', 'taggedUsernames', 'aspectRatio', 'likedByUids', 'commentCount', 'createdAt']) &&
                        isValidSocialPost(incoming());
 
       allow update: if isSignedIn() &&
@@ -593,8 +649,10 @@ service cloud.firestore {
                        incoming().mediaType == existing().mediaType &&
                        incoming().imageUrl == existing().imageUrl &&
                        incoming().createdAt == existing().createdAt &&
+                       (!('imageUrls' in existing()) ? !('imageUrls' in incoming()) : incoming().imageUrls == existing().imageUrls) &&
                        (!('videoUrl' in existing()) ? !('videoUrl' in incoming()) : incoming().videoUrl == existing().videoUrl) &&
                        (!('storagePath' in existing()) ? !('storagePath' in incoming()) : incoming().storagePath == existing().storagePath) &&
+                       (!('storagePaths' in existing()) ? !('storagePaths' in incoming()) : incoming().storagePaths == existing().storagePaths) &&
                        (
                          (
                            incoming().authorUsername == existing().authorUsername &&
@@ -908,6 +966,36 @@ service cloud.firestore {
                        incoming().reviewedByUid == request.auth.uid;
 
       allow delete: if isModerator() && isValidId(reportId);
+    }
+
+    function isValidUsernameClaim(data, uname) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.username is string && data.username.size() >= 2 && data.username.size() <= 32 &&
+             data.username.lower() == uname &&
+             (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 80)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 13. Global Unique Lowercase Username Claims
+    match /usernames/{uname} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+                       isValidUsernameKey(uname) &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().keys().hasAll(['uid', 'username', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'username', 'displayName', 'updatedAt']) &&
+                       isValidUsernameClaim(incoming(), uname);
+
+      allow update: if isSignedIn() &&
+                       isValidUsernameKey(uname) &&
+                       existing().uid == request.auth.uid &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().keys().hasAll(['uid', 'username', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'username', 'displayName', 'updatedAt']) &&
+                       isValidUsernameClaim(incoming(), uname);
+
+      allow delete: if isSignedIn() && isValidUsernameKey(uname) && existing().uid == request.auth.uid;
     }
   }
 }
