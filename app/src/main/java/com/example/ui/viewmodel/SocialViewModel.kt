@@ -468,14 +468,42 @@ class SocialViewModel(
         taggedUsernames: List<String> = emptyList(),
         onPublished: () -> Unit
     ) {
-        if (_isPublishing.value) return
+        publishPostOrReel(
+            imageUris = listOf(imageUri),
+            mediaType = mediaType,
+            caption = caption,
+            location = location,
+            audioLabel = audioLabel,
+            aspectRatio = aspectRatio,
+            isVideo = isVideo,
+            cropSpec = cropSpec,
+            filter = filter,
+            taggedUsernames = taggedUsernames,
+            onPublished = onPublished
+        )
+    }
+
+    fun publishPostOrReel(
+        imageUris: List<Uri>,
+        mediaType: SocialMediaType,
+        caption: String,
+        location: String,
+        audioLabel: String,
+        aspectRatio: Float,
+        isVideo: Boolean = false,
+        cropSpec: MediaCropSpec = MediaCropSpec(targetAspectRatio = aspectRatio),
+        filter: PostFilter = PostFilter.NORMAL,
+        taggedUsernames: List<String> = emptyList(),
+        onPublished: () -> Unit
+    ) {
+        if (_isPublishing.value || imageUris.isEmpty()) return
         viewModelScope.launch {
             _isPublishing.value = true
             _uploadProgress.value = 0.05f
             _actionError.value = null
             runCatching {
                 repository.publishPostOrReel(
-                    imageUri = imageUri,
+                    imageUris = imageUris,
                     mediaType = mediaType,
                     caption = caption,
                     location = location,
@@ -491,7 +519,11 @@ class SocialViewModel(
                 _isPublishing.value = false
                 _uploadProgress.value = null
                 showStatusBanner(
-                    if (mediaType == SocialMediaType.REEL) "Reel shared to Esosa" else "Post shared to Esosa"
+                    when {
+                        mediaType == SocialMediaType.REEL -> "Reel shared to Esosa"
+                        imageUris.size > 1 -> "Carousel post shared to Esosa"
+                        else -> "Post shared to Esosa"
+                    }
                 )
                 onPublished()
             }.onFailure { err ->

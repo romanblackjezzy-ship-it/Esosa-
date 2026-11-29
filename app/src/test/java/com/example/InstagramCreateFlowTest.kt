@@ -12,16 +12,21 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
+import com.example.core.UiState
 import com.example.data.media.CameraPhotoHelper
 import com.example.data.model.CreateFormat
 import com.example.data.model.MediaCropSpec
 import com.example.data.model.PostFilter
 import com.example.data.model.SocialMediaType
 import com.example.data.model.SocialPost
+import com.example.data.model.UserProfile
 import com.example.ui.components.InstagramPostCard
 import com.example.ui.screens.InstagramCreateScreen
+import com.example.ui.screens.InstagramProfileScreen
 import com.example.ui.theme.EsosaTheme
 import java.io.File
 import java.io.FileOutputStream
@@ -146,7 +151,7 @@ class InstagramCreateFlowTest {
     @Test
     fun `create post 3-step flow applies crop ratio, filter, caption, tagged people, and location before sharing`() {
         val testUri = Uri.parse("content://media/external/images/media/42")
-        var publishedUri: Uri? = null
+        var publishedUris = emptyList<Uri>()
         var publishedCaption = ""
         var publishedLocation = ""
         var publishedRatio = 0f
@@ -164,8 +169,8 @@ class InstagramCreateFlowTest {
                     suggestedUsernames = listOf("maya.studio", "leo.motion"),
                     initialSelectedUri = testUri,
                     initialIsVideo = false,
-                    onPublishPostOrReel = { uri, _, caption, location, _, ratio, isVid, _, filter, tags ->
-                        publishedUri = uri
+                    onPublishPostOrReel = { uris, _, caption, location, _, ratio, isVid, _, filter, tags ->
+                        publishedUris = uris
                         publishedCaption = caption
                         publishedLocation = location
                         publishedRatio = ratio
@@ -217,7 +222,7 @@ class InstagramCreateFlowTest {
         composeTestRule.onNodeWithTag("create_share_button").performClick()
         composeTestRule.waitForIdle()
 
-        assertEquals(testUri, publishedUri)
+        assertEquals(listOf(testUri), publishedUris)
         assertEquals("Golden hour studio vibes", publishedCaption)
         assertEquals("Lagos", publishedLocation)
         assertEquals(0.8f, publishedRatio, 0.01f)
@@ -261,5 +266,150 @@ class InstagramCreateFlowTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("post_tagged_overlay_tagged_1").assertIsDisplayed()
         composeTestRule.onNodeWithText("With @maya.studio, @leo.motion").assertIsDisplayed()
+    }
+
+    @Test
+    fun `create post multi-photo flow displays thumbnail strip, supports removal, and publishes multiple URIs`() {
+        val uri1 = Uri.parse("content://media/external/images/media/101")
+        val uri2 = Uri.parse("content://media/external/images/media/102")
+        val uri3 = Uri.parse("content://media/external/images/media/103")
+        var publishedUris = emptyList<Uri>()
+
+        composeTestRule.setContent {
+            EsosaTheme {
+                InstagramCreateScreen(
+                    initialFormat = CreateFormat.POST,
+                    isPublishing = false,
+                    uploadProgress = null,
+                    actionError = null,
+                    initialSelectedUris = listOf(uri1, uri2, uri3),
+                    onPublishPostOrReel = { uris, _, _, _, _, _, _, _, _, _ ->
+                        publishedUris = uris
+                    },
+                    onPublishStory = { _, _, _, _, _ -> },
+                    onClearError = {},
+                    onCancel = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("create_picker_carousel_counter").assertIsDisplayed()
+        composeTestRule.onNodeWithText("1/3").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Selected photos (3/10)").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("create_selected_thumb_0").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("create_selected_thumb_1").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("create_selected_thumb_2").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("create_add_more_photos_tile").assertIsDisplayed()
+
+        // Remove second photo (index 1) -> updates to 2 photos
+        composeTestRule.onNodeWithTag("create_remove_photo_1").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Selected photos (2/10)").assertIsDisplayed()
+        composeTestRule.onNodeWithText("1/2").assertIsDisplayed()
+
+        // Advance to Step 2 (Crop & Filters) and verify carousel counter & dots
+        composeTestRule.onNodeWithTag("create_picker_next_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("create_edit_carousel_counter").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("create_edit_carousel_dots").assertIsDisplayed()
+
+        // Advance to Step 3 (Details) and verify carousel badge on thumbnail -> Share
+        composeTestRule.onNodeWithTag("create_edit_next_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("create_details_carousel_badge", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("create_share_button").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(listOf(uri1, uri3), publishedUris)
+    }
+
+    @Test
+    fun `feed post card renders multi-photo carousel pager, counter pill, and pagination dots`() {
+        val carouselPost = SocialPost(
+            id = "carousel_1",
+            authorId = "u_alex",
+            authorUsername = "alex.creates",
+            authorDisplayName = "Alex",
+            mediaType = SocialMediaType.PHOTO,
+            imageUrl = "https://example.com/1.jpg",
+            imageUrls = listOf(
+                "https://example.com/1.jpg",
+                "https://example.com/2.jpg",
+                "https://example.com/3.jpg"
+            ),
+            caption = "Weekend photo dump"
+        )
+
+        composeTestRule.setContent {
+            EsosaTheme {
+                InstagramPostCard(
+                    post = carouselPost,
+                    currentUid = "me",
+                    isSaved = false,
+                    isFollowingAuthor = false,
+                    onToggleLike = {},
+                    onDoubleTapLike = {},
+                    onOpenComments = {},
+                    onToggleSave = {},
+                    onToggleFollow = {},
+                    onShareToDm = {},
+                    onDeletePost = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("post_carousel_pager_carousel_1").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("post_carousel_counter_carousel_1").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("post_carousel_dots_carousel_1").assertIsDisplayed()
+        composeTestRule.onNodeWithText("1/3").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("post_carousel_pager_carousel_1").performTouchInput {
+            swipeLeft()
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("2/3").assertIsDisplayed()
+    }
+
+    @Test
+    fun `profile grid displays carousel badge on multi-photo post`() {
+        val myUid = "me_uid"
+        val carouselPost = SocialPost(
+            id = "p_carousel",
+            authorId = myUid,
+            authorUsername = "alex_mercer",
+            authorDisplayName = "Alex Mercer",
+            mediaType = SocialMediaType.PHOTO,
+            imageUrl = "https://example.com/1.jpg",
+            imageUrls = listOf("https://example.com/1.jpg", "https://example.com/2.jpg"),
+            caption = "Carousel shot"
+        )
+
+        composeTestRule.setContent {
+            EsosaTheme {
+                InstagramProfileScreen(
+                    currentUid = myUid,
+                    userProfile = UserProfile(
+                        id = myUid,
+                        displayName = "Alex Mercer",
+                        username = "alex_mercer"
+                    ),
+                    postsState = UiState.Success(listOf(carouselPost)),
+                    savedPostIds = emptySet(),
+                    followEdges = emptyList(),
+                    onOpenCreate = {},
+                    onSelectPost = {},
+                    onOpenMessages = {},
+                    onOpenCalls = {},
+                    onOpenSettings = {},
+                    onUpdateLocalProfile = { _, _, _ -> },
+                    onUpdateProfilePhoto = { _, _ -> },
+                    onSignOut = {}
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("profile_grid_tile_p_carousel").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("profile_grid_carousel_badge_p_carousel", useUnmergedTree = true).assertIsDisplayed()
     }
 }

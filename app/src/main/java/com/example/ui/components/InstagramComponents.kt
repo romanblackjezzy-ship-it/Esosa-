@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -441,10 +443,20 @@ fun InstagramPostCard(
             }
         }
 
-        // Full-bleed image or video media with double-tap heart animation
-        val imageRequest = remember(post.imageUrl, context) {
+        // Full-bleed image, multi-photo carousel, or video media with double-tap heart animation
+        val displayImageUrls = remember(post.id, post.imageUrl, post.imageUrls) {
+            post.displayImageUrls
+        }
+        val isCarousel = post.isCarousel
+        val carouselPagerState = if (isCarousel) {
+            rememberPagerState(pageCount = { displayImageUrls.size })
+        } else {
+            null
+        }
+        val coverImageUrl = displayImageUrls.firstOrNull().orEmpty()
+        val imageRequest = remember(coverImageUrl, context) {
             ImageRequest.Builder(context)
-                .data(post.imageUrl)
+                .data(coverImageUrl)
                 .crossfade(true)
                 .build()
         }
@@ -480,7 +492,7 @@ fun InstagramPostCard(
             var hasRenderedFirstFrame by remember(post.id, post.videoUrl) { mutableStateOf(false) }
 
             if (post.hasVideo) {
-                val activeVideoUrl = post.videoUrl.ifBlank { post.imageUrl }
+                val activeVideoUrl = post.videoUrl.ifBlank { coverImageUrl }
                 SocialVideoPlayer(
                     videoUrl = activeVideoUrl,
                     isMuted = isVideoMuted,
@@ -491,7 +503,51 @@ fun InstagramPostCard(
                 )
             }
 
-            if (!post.hasVideo || !hasRenderedFirstFrame) {
+            if (isCarousel && carouselPagerState != null) {
+                HorizontalPager(
+                    state = carouselPagerState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("post_carousel_pager_${post.id}")
+                ) { page ->
+                    val pageUrl = displayImageUrls[page]
+                    val pageRequest = remember(pageUrl, context) {
+                        ImageRequest.Builder(context)
+                            .data(pageUrl)
+                            .crossfade(true)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = pageRequest,
+                        contentDescription = post.caption.ifBlank {
+                            "Photo ${page + 1} of ${displayImageUrls.size} by ${post.authorUsername}"
+                        },
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("post_carousel_image_${post.id}_$page")
+                    )
+                }
+
+                Surface(
+                    color = Color.Black.copy(alpha = 0.68f),
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .testTag("post_carousel_counter_${post.id}")
+                ) {
+                    Text(
+                        text = "${carouselPagerState.currentPage + 1}/${displayImageUrls.size}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.5.sp
+                        ),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+            } else if (!post.hasVideo || !hasRenderedFirstFrame) {
                 AsyncImage(
                     model = imageRequest,
                     contentDescription = post.caption.ifBlank { "Post by ${post.authorUsername}" },
@@ -648,6 +704,31 @@ fun InstagramPostCard(
                         .size(92.dp)
                         .testTag("post_double_tap_heart_${post.id}")
                 )
+            }
+        }
+
+        if (isCarousel && carouselPagerState != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, bottom = 2.dp)
+                    .testTag("post_carousel_dots_${post.id}"),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(displayImageUrls.size) { index ->
+                    val isCurrent = index == carouselPagerState.currentPage
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 3.dp)
+                            .size(if (isCurrent) 6.5.dp else 5.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isCurrent) InstagramBlue
+                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                            )
+                    )
+                }
             }
         }
 

@@ -37,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FilterNone
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.MusicNote
@@ -61,6 +62,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -118,9 +120,10 @@ fun InstagramCreateScreen(
     actionError: String?,
     suggestedUsernames: List<String> = emptyList(),
     initialSelectedUri: Uri? = null,
+    initialSelectedUris: List<Uri> = emptyList(),
     initialIsVideo: Boolean = false,
     onPublishPostOrReel: (
-        imageUri: Uri,
+        imageUris: List<Uri>,
         mediaType: SocialMediaType,
         caption: String,
         location: String,
@@ -146,10 +149,17 @@ fun InstagramCreateScreen(
     val scope = rememberCoroutineScope()
     var format by remember(initialFormat) { mutableStateOf(initialFormat) }
     var currentStep by remember { mutableStateOf(CreateStep.PICKER) }
-    var selectedUri by remember(initialSelectedUri) { mutableStateOf(initialSelectedUri) }
-    var isVideo by remember(initialSelectedUri, initialIsVideo) { mutableStateOf(initialIsVideo) }
-    var stagedLocalFile by remember { mutableStateOf<File?>(null) }
-    var isStagingMedia by remember { mutableStateOf(false) }
+    val resolvedInitialUris = remember(initialSelectedUri, initialSelectedUris) {
+        if (initialSelectedUris.isNotEmpty()) initialSelectedUris.take(10)
+        else listOfNotNull(initialSelectedUri)
+    }
+    var selectedUris by remember(resolvedInitialUris) { mutableStateOf(resolvedInitialUris) }
+    var activeMediaIndex by remember(resolvedInitialUris) { mutableIntStateOf(0) }
+    var isVideo by remember(resolvedInitialUris, initialIsVideo) { mutableStateOf(initialIsVideo) }
+    var stagedFilesByUri by remember { mutableStateOf<Map<Uri, File>>(emptyMap()) }
+    var pendingStagingCount by remember { mutableIntStateOf(0) }
+    val isStagingMedia = pendingStagingCount > 0
+    var appendGallerySelection by remember { mutableStateOf(false) }
 
     var cropSpec by remember(initialFormat) {
         mutableStateOf(
@@ -171,28 +181,48 @@ fun InstagramCreateScreen(
     var pendingCaptureMode by remember { mutableStateOf(PendingCameraCapture.PHOTO) }
     var localError by remember { mutableStateOf<String?>(null) }
 
-    fun stageIncomingUri(rawUri: Uri, forcedIsVideo: Boolean? = null, sourceTempFile: File? = null) {
-        val detectedVideo = forcedIsVideo ?: CameraPhotoHelper.isVideoUri(context, rawUri)
-        selectedUri = rawUri
-        isVideo = detectedVideo
-        cropSpec = MediaCropSpec(
-            targetAspectRatio = if (format == CreateFormat.REEL || format == CreateFormat.STORY) 0.8f else 1f
-        )
-        selectedFilter = PostFilter.NORMAL
-        localError = null
-        onClearError()
-        isStagingMedia = true
-        val previousStaged = stagedLocalFile
+    fun clearAllMedia() {
+        stagedFilesByUri.values.forEach { it.delete() }
+        stagedFilesByUri = emptyMap()
+        selectedUris = emptyList()
+        activeMediaIndex = 0
+        isVideo = false
+    }
+
+    fun removeMediaAt(index: Int) {
+        val target = selectedUris.getOrNull(index) ?: return
+        stagedFilesByUri[target]?.delete()
+        stagedFilesByUri = stagedFilesByUri - target
+        val updated = selectedUris.toMutableList().apply { removeAt(index) }
+        selectedUris = updated
+        activeMediaIndex = if (updated.isEmpty()) 0 else activeMediaIndex.coerceAtMost(updated.lastIndex)
+        if (updated.isEmpty()) {
+            isVideo = false
+        }
+    }
+
+    fun stageSingleIncomingUri(
+        rawUri: Uri,
+        forcedIsVideo: Boolean? = null,
+        sourceTempFile: File? = null
+    ) {
+        pendingStagingCount += 1
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { CameraPhotoHelper.stageSelectedMediaForUpload(context, rawUri) }
             }
-            isStagingMedia = false
+            pendingStagingCount = (pendingStagingCount - 1).coerceAtLeast(0)
             result.onSuccess { staged ->
-                previousStaged?.delete()
-                stagedLocalFile = staged.file
-                selectedUri = staged.fileUri
-                isVideo = forcedIsVideo ?: staged.isVideo
+                stagedFilesByUri[rawUri]?.let { oldFile ->
+                    if (oldFile != staged.file) oldFile.delete()
+                }
+                stagedFilesByUri = stagedFilesByUri + (staged.fileUri to staged.file)
+                selectedUris = selectedUris.map { existing ->
+                    if (existing == rawUri) staged.fileUri else existing
+                }.distinct()
+                if (selectedUris.size == 1 && (forcedIsVideo ?: staged.isVideo)) {
+                    isVideo = true
+                }
                 sourceTempFile?.delete()
             }.onFailure { err ->
                 localError = err.localizedMessage ?: "Selected image URI could not be read. Please choose another file."
@@ -200,17 +230,116 @@ fun InstagramCreateScreen(
         }
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            stagedLocalFile?.delete()
+    fun handleIncomingGalleryUris(
+        rawUris: List<Uri>,
+        append: Boolean,
+        forcedIsVideo: Boolean? = null,
+        sourceTempFile: File? = null
+    ) {
+        if (rawUris.isEmpty()) {
+            sourceTempFile?.delete()
+            return
+        }
+        localError = null
+        onClearError()
+
+        if (format != CreateFormat.POST || forcedIsVideo == true) {
+            val single = rawUris.first()
+            val detectedVideo = forcedIsVideo ?: CameraPhotoHelper.isVideoUri(context, single)
+            clearAllMedia()
+            selectedUris = listOf(single)
+            activeMediaIndex = 0
+            isVideo = detectedVideo
+            cropSpec = MediaCropSpec(
+                targetAspectRatio = if (format == CreateFormat.REEL || format == CreateFormat.STORY) 0.8f else 1f
+            )
+            selectedFilter = PostFilter.NORMAL
+            stageSingleIncomingUri(single, forcedIsVideo = detectedVideo, sourceTempFile = sourceTempFile)
+            return
+        }
+
+        // Post format: check for videos vs photos
+        val videoUris = rawUris.filter { CameraPhotoHelper.isVideoUri(context, it) }
+        val photoUris = rawUris.filterNot { CameraPhotoHelper.isVideoUri(context, it) }
+
+        if (photoUris.isEmpty() && videoUris.isNotEmpty() && !append) {
+            val singleVideo = videoUris.first()
+            clearAllMedia()
+            selectedUris = listOf(singleVideo)
+            activeMediaIndex = 0
+            isVideo = true
+            cropSpec = MediaCropSpec(targetAspectRatio = 1f)
+            selectedFilter = PostFilter.NORMAL
+            stageSingleIncomingUri(singleVideo, forcedIsVideo = true, sourceTempFile = sourceTempFile)
+            return
+        }
+
+        if (videoUris.isNotEmpty() && photoUris.isNotEmpty()) {
+            localError = "Carousel posts support up to 10 photos. Videos were skipped."
+        } else if (photoUris.isEmpty()) {
+            sourceTempFile?.delete()
+            return
+        }
+
+        val incomingPhotos = photoUris.take(10)
+        if (append && !isVideo && selectedUris.isNotEmpty()) {
+            val remainingSlots = (10 - selectedUris.size).coerceAtLeast(0)
+            val toAdd = incomingPhotos.filterNot { it in selectedUris }.take(remainingSlots)
+            if (toAdd.isEmpty()) {
+                if (selectedUris.size >= 10) {
+                    localError = "You can select up to 10 photos per post."
+                }
+                sourceTempFile?.delete()
+                return
+            }
+            val firstNewIndex = selectedUris.size
+            selectedUris = (selectedUris + toAdd).take(10)
+            activeMediaIndex = firstNewIndex.coerceAtMost(selectedUris.lastIndex)
+            toAdd.forEachIndexed { idx, uri ->
+                stageSingleIncomingUri(
+                    rawUri = uri,
+                    forcedIsVideo = false,
+                    sourceTempFile = if (idx == 0) sourceTempFile else null
+                )
+            }
+        } else {
+            clearAllMedia()
+            selectedUris = incomingPhotos
+            activeMediaIndex = 0
+            isVideo = false
+            cropSpec = MediaCropSpec(targetAspectRatio = 1f)
+            selectedFilter = PostFilter.NORMAL
+            incomingPhotos.forEachIndexed { idx, uri ->
+                stageSingleIncomingUri(
+                    rawUri = uri,
+                    forcedIsVideo = false,
+                    sourceTempFile = if (idx == 0) sourceTempFile else null
+                )
+            }
         }
     }
 
-    val mediaPickerLauncher = rememberLauncherForActivityResult(
+    DisposableEffect(Unit) {
+        onDispose {
+            stagedFilesByUri.values.forEach { it.delete() }
+        }
+    }
+
+    val singleMediaPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            stageIncomingUri(rawUri = uri)
+            handleIncomingGalleryUris(listOf(uri), append = false)
+        }
+    }
+
+    val multiMediaPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10)
+    ) { uris ->
+        val shouldAppend = appendGallerySelection
+        appendGallerySelection = false
+        if (uris.isNotEmpty()) {
+            handleIncomingGalleryUris(uris, append = shouldAppend)
         }
     }
 
@@ -222,7 +351,13 @@ fun InstagramCreateScreen(
         cameraTempUri = null
         cameraTempFile = null
         if (saved && capturedUri != null) {
-            stageIncomingUri(rawUri = capturedUri, forcedIsVideo = false, sourceTempFile = tempFile)
+            val shouldAppend = format == CreateFormat.POST && !isVideo && selectedUris.isNotEmpty() && selectedUris.size < 10
+            handleIncomingGalleryUris(
+                rawUris = listOf(capturedUri),
+                append = shouldAppend,
+                forcedIsVideo = false,
+                sourceTempFile = tempFile
+            )
         } else {
             tempFile?.delete()
         }
@@ -236,7 +371,12 @@ fun InstagramCreateScreen(
         cameraTempUri = null
         cameraTempFile = null
         if (saved && capturedUri != null) {
-            stageIncomingUri(rawUri = capturedUri, forcedIsVideo = true, sourceTempFile = tempFile)
+            handleIncomingGalleryUris(
+                rawUris = listOf(capturedUri),
+                append = false,
+                forcedIsVideo = true,
+                sourceTempFile = tempFile
+            )
         } else {
             tempFile?.delete()
         }
@@ -293,16 +433,16 @@ fun InstagramCreateScreen(
             CreateStep.PICKER -> onCancel()
             CreateStep.EDIT -> currentStep = CreateStep.PICKER
             CreateStep.DETAILS -> {
-                currentStep = if (selectedUri != null) CreateStep.EDIT else CreateStep.PICKER
+                currentStep = if (selectedUris.isNotEmpty()) CreateStep.EDIT else CreateStep.PICKER
             }
         }
     }
 
     fun performShare() {
         when (format) {
-            CreateFormat.POST -> selectedUri?.let { uri ->
+            CreateFormat.POST -> if (selectedUris.isNotEmpty()) {
                 onPublishPostOrReel(
-                    uri,
+                    selectedUris,
                     SocialMediaType.PHOTO,
                     caption,
                     location,
@@ -314,9 +454,9 @@ fun InstagramCreateScreen(
                     taggedUsernames
                 )
             }
-            CreateFormat.REEL -> selectedUri?.let { uri ->
+            CreateFormat.REEL -> selectedUris.firstOrNull()?.let { uri ->
                 onPublishPostOrReel(
-                    uri,
+                    listOf(uri),
                     SocialMediaType.REEL,
                     caption,
                     location,
@@ -329,7 +469,7 @@ fun InstagramCreateScreen(
                 )
             }
             CreateFormat.STORY -> onPublishStory(
-                selectedUri,
+                selectedUris.firstOrNull(),
                 caption,
                 isVideo,
                 cropSpec,
@@ -343,8 +483,8 @@ fun InstagramCreateScreen(
     }
 
     val canShare = !isPublishing && !isStagingMedia && when (format) {
-        CreateFormat.POST, CreateFormat.REEL -> selectedUri != null
-        CreateFormat.STORY -> selectedUri != null || caption.isNotBlank()
+        CreateFormat.POST, CreateFormat.REEL -> selectedUris.isNotEmpty()
+        CreateFormat.STORY -> selectedUris.isNotEmpty() || caption.isNotBlank()
     }
 
     Column(
@@ -408,10 +548,10 @@ fun InstagramCreateScreen(
 
             when (currentStep) {
                 CreateStep.PICKER -> {
-                    val canAdvanceFromPicker = !isPublishing && (selectedUri != null || format == CreateFormat.STORY)
+                    val canAdvanceFromPicker = !isPublishing && (selectedUris.isNotEmpty() || format == CreateFormat.STORY)
                     TextButton(
                         onClick = {
-                            currentStep = if (selectedUri != null) CreateStep.EDIT else CreateStep.DETAILS
+                            currentStep = if (selectedUris.isNotEmpty()) CreateStep.EDIT else CreateStep.DETAILS
                         },
                         enabled = canAdvanceFromPicker,
                         modifier = Modifier
@@ -511,44 +651,69 @@ fun InstagramCreateScreen(
             when (step) {
                 CreateStep.PICKER -> CreateMediaPickerStep(
                     format = format,
-                    selectedUri = selectedUri,
+                    selectedUris = selectedUris,
+                    activeIndex = activeMediaIndex,
                     isVideo = isVideo,
                     isPublishing = isPublishing,
                     cropSpec = cropSpec,
                     onSelectFormat = { chosen ->
                         format = chosen
+                        if (chosen != CreateFormat.POST && selectedUris.size > 1) {
+                            val kept = selectedUris.first()
+                            selectedUris.drop(1).forEach { dropped ->
+                                stagedFilesByUri[dropped]?.delete()
+                                stagedFilesByUri = stagedFilesByUri - dropped
+                            }
+                            selectedUris = listOf(kept)
+                            activeMediaIndex = 0
+                        }
                         cropSpec = cropSpec.copy(
                             targetAspectRatio = if (chosen == CreateFormat.REEL || chosen == CreateFormat.STORY) 0.8f else 1f
                         )
                     },
+                    onActiveIndexChange = { nextIdx ->
+                        activeMediaIndex = nextIdx.coerceIn(0, (selectedUris.size - 1).coerceAtLeast(0))
+                    },
                     onOpenGallery = {
-                        mediaPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                        appendGallerySelection = false
+                        if (format == CreateFormat.POST) {
+                            multiMediaPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                            )
+                        } else {
+                            singleMediaPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                            )
+                        }
+                    },
+                    onAddMorePhotos = {
+                        appendGallerySelection = true
+                        multiMediaPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
                     onTakePhoto = { launchCameraCapture(PendingCameraCapture.PHOTO) },
                     onRecordVideo = { launchCameraCapture(PendingCameraCapture.VIDEO) },
-                    onClearMedia = {
-                        stagedLocalFile?.delete()
-                        stagedLocalFile = null
-                        selectedUri = null
-                        isVideo = false
-                    },
+                    onRemoveMediaAt = ::removeMediaAt,
+                    onClearMedia = ::clearAllMedia,
                     onContinue = {
-                        currentStep = if (selectedUri != null) CreateStep.EDIT else CreateStep.DETAILS
+                        currentStep = if (selectedUris.isNotEmpty()) CreateStep.EDIT else CreateStep.DETAILS
                     }
                 )
 
                 CreateStep.EDIT -> {
-                    val uri = selectedUri
-                    LaunchedEffect(uri) {
-                        if (uri == null) {
+                    LaunchedEffect(selectedUris) {
+                        if (selectedUris.isEmpty()) {
                             currentStep = CreateStep.PICKER
                         }
                     }
-                    if (uri != null) {
+                    if (selectedUris.isNotEmpty()) {
                         CreateCropAndFilterStep(
-                            mediaUri = uri,
+                            mediaUris = selectedUris,
+                            activeIndex = activeMediaIndex,
+                            onActiveIndexChange = { nextIdx ->
+                                activeMediaIndex = nextIdx.coerceIn(0, (selectedUris.size - 1).coerceAtLeast(0))
+                            },
                             isVideo = isVideo,
                             cropSpec = cropSpec,
                             selectedFilter = selectedFilter,
@@ -561,7 +726,7 @@ fun InstagramCreateScreen(
 
                 CreateStep.DETAILS -> CreatePostDetailsStep(
                     format = format,
-                    selectedUri = selectedUri,
+                    selectedUris = selectedUris,
                     isVideo = isVideo,
                     selectedFilter = selectedFilter,
                     caption = caption,
@@ -572,7 +737,7 @@ fun InstagramCreateScreen(
                     isPublishing = isPublishing,
                     canShare = canShare,
                     onEditMedia = {
-                        if (selectedUri != null) currentStep = CreateStep.EDIT else currentStep = CreateStep.PICKER
+                        currentStep = if (selectedUris.isNotEmpty()) CreateStep.EDIT else CreateStep.PICKER
                     },
                     onCaptionChange = { if (it.length <= 2200) caption = it },
                     onOpenTagPeople = { showTagPeopleSheet = true },
@@ -615,7 +780,7 @@ fun InstagramCreateScreen(
 @Composable
 private fun CreatePostDetailsStep(
     format: CreateFormat,
-    selectedUri: Uri?,
+    selectedUris: List<Uri>,
     isVideo: Boolean,
     selectedFilter: PostFilter,
     caption: String,
@@ -635,6 +800,7 @@ private fun CreatePostDetailsStep(
     onShareClick: () -> Unit
 ) {
     val thumbMatrix = remember(selectedFilter) { ColorMatrix(selectedFilter.colorMatrixValues()) }
+    val coverUri = selectedUris.firstOrNull()
 
     Column(
         modifier = Modifier
@@ -651,7 +817,7 @@ private fun CreatePostDetailsStep(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top
         ) {
-            if (selectedUri != null) {
+            if (coverUri != null) {
                 Box(
                     modifier = Modifier
                         .size(82.dp)
@@ -678,12 +844,43 @@ private fun CreatePostDetailsStep(
                         }
                     } else {
                         AsyncImage(
-                            model = selectedUri,
+                            model = coverUri,
                             contentDescription = "Edit cropped photo",
                             contentScale = ContentScale.Crop,
                             colorFilter = ColorFilter.colorMatrix(thumbMatrix),
                             modifier = Modifier.fillMaxSize()
                         )
+                        if (selectedUris.size > 1) {
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.7f),
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp)
+                                    .testTag("create_details_carousel_badge")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.FilterNone,
+                                        contentDescription = "Carousel post",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = "${selectedUris.size}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp
+                                        ),
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

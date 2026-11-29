@@ -28,14 +28,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.FilterNone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Videocam
@@ -62,6 +67,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -115,24 +121,31 @@ private val CropAspectOptions = listOf(
 @Composable
 fun CreateMediaPickerStep(
     format: CreateFormat,
-    selectedUri: Uri?,
+    selectedUris: List<Uri>,
+    activeIndex: Int,
     isVideo: Boolean,
     isPublishing: Boolean,
     cropSpec: MediaCropSpec,
     onSelectFormat: (CreateFormat) -> Unit,
+    onActiveIndexChange: (Int) -> Unit,
     onOpenGallery: () -> Unit,
+    onAddMorePhotos: () -> Unit,
     onTakePhoto: () -> Unit,
     onRecordVideo: () -> Unit,
+    onRemoveMediaAt: (Int) -> Unit,
     onClearMedia: () -> Unit,
     onContinue: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val safeIndex = activeIndex.coerceIn(0, (selectedUris.size - 1).coerceAtLeast(0))
+    val primaryUri = selectedUris.getOrNull(safeIndex)
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Segmented Format Switcher: Post | Reel | Story
         Row(
@@ -183,10 +196,10 @@ fun CreateMediaPickerStep(
                 .border(0.75.dp, InstagramHairline, RoundedCornerShape(16.dp)),
             contentAlignment = Alignment.Center
         ) {
-            if (selectedUri != null) {
+            if (primaryUri != null) {
                 if (isVideo) {
                     CreateVideoPreviewBox(
-                        videoUri = selectedUri,
+                        videoUri = primaryUri,
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("create_video_preview")
@@ -216,19 +229,106 @@ fun CreateMediaPickerStep(
                             )
                         }
                     }
-                } else {
+                } else if (selectedUris.size == 1) {
                     AsyncImage(
-                        model = selectedUri,
+                        model = primaryUri,
                         contentDescription = "Selected photo preview",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("create_photo_preview")
                     )
+                } else {
+                    val pagerState = rememberPagerState(
+                        initialPage = safeIndex,
+                        pageCount = { selectedUris.size }
+                    )
+                    LaunchedEffect(safeIndex, selectedUris.size) {
+                        if (pagerState.currentPage != safeIndex && safeIndex < selectedUris.size) {
+                            pagerState.animateScrollToPage(safeIndex)
+                        }
+                    }
+                    LaunchedEffect(pagerState.currentPage) {
+                        if (pagerState.currentPage != safeIndex) {
+                            onActiveIndexChange(pagerState.currentPage)
+                        }
+                    }
+
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("create_photo_carousel_pager")
+                    ) { page ->
+                        AsyncImage(
+                            model = selectedUris[page],
+                            contentDescription = "Selected photo ${page + 1} of ${selectedUris.size}",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("create_photo_preview_$page")
+                        )
+                    }
+
+                    // Top-left carousel slide counter badge (1/N)
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.68f),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(12.dp)
+                            .testTag("create_picker_carousel_counter")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.FilterNone,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "${pagerState.currentPage + 1}/${selectedUris.size}",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White
+                            )
+                        }
+                    }
+
+                    // Bottom-center pagination dots
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 12.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.Black.copy(alpha = 0.42f))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        repeat(selectedUris.size) { idx ->
+                            val isCurrent = idx == pagerState.currentPage
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isCurrent) 7.dp else 5.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isCurrent) Color.White else Color.White.copy(alpha = 0.45f))
+                            )
+                        }
+                    }
                 }
 
                 IconButton(
-                    onClick = onClearMedia,
+                    onClick = {
+                        if (selectedUris.size > 1 && !isVideo) {
+                            onRemoveMediaAt(safeIndex)
+                        } else {
+                            onClearMedia()
+                        }
+                    },
                     enabled = !isPublishing,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -244,7 +344,11 @@ fun CreateMediaPickerStep(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
-                                contentDescription = "Remove selected media",
+                                contentDescription = if (selectedUris.size > 1 && !isVideo) {
+                                    "Remove current photo"
+                                } else {
+                                    "Remove selected media"
+                                },
                                 tint = Color.White,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -275,14 +379,14 @@ fun CreateMediaPickerStep(
                         text = when (format) {
                             CreateFormat.STORY -> "Pick a photo/video or write a text story"
                             CreateFormat.REEL -> "Choose a video or clip for your Reel"
-                            CreateFormat.POST -> "Select a photo or video to share"
+                            CreateFormat.POST -> "Select photos (up to 10) or a video to share"
                         },
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onBackground,
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Crop frames, apply Instagram-style filters, tag friends, and add your location.",
+                        text = "Swipe through multi-photo carousels, crop frames, apply filters, and tag friends.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -291,10 +395,143 @@ fun CreateMediaPickerStep(
             }
         }
 
-        // Gallery Picker (Photo & Video)
+        // Multi-photo Thumbnail Strip (Instagram carousel selector strip for Posts)
+        if (format == CreateFormat.POST && !isVideo && selectedUris.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Selected photos (${selectedUris.size}/10)",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.testTag("create_selected_count_label")
+                    )
+                    if (selectedUris.size > 1) {
+                        TextButton(
+                            onClick = onClearMedia,
+                            enabled = !isPublishing,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("create_clear_all_photos_button")
+                        ) {
+                            Text(
+                                text = "Clear all",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("create_selected_thumbnails_row")
+                ) {
+                    itemsIndexed(selectedUris) { index, uri ->
+                        val isActive = index == safeIndex
+                        Box(
+                            modifier = Modifier
+                                .size(68.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(
+                                    width = if (isActive) 2.dp else 0.75.dp,
+                                    color = if (isActive) InstagramBlue else InstagramHairline,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable(enabled = !isPublishing) { onActiveIndexChange(index) }
+                                .testTag("create_selected_thumb_$index")
+                        ) {
+                            AsyncImage(
+                                model = uri,
+                                contentDescription = "Photo ${index + 1}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Surface(
+                                color = if (isActive) InstagramBlue else Color.Black.copy(alpha = 0.65f),
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(4.dp)
+                                    .size(20.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "${index + 1}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp
+                                        ),
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.7f),
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(3.dp)
+                                    .size(22.dp)
+                                    .clickable(enabled = !isPublishing) { onRemoveMediaAt(index) }
+                                    .testTag("create_remove_photo_$index")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Remove photo ${index + 1}",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (selectedUris.size < 10) {
+                        item(key = "add_more_photos_tile") {
+                            Box(
+                                modifier = Modifier
+                                    .size(68.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                    .border(1.dp, InstagramHairline, RoundedCornerShape(10.dp))
+                                    .clickable(enabled = !isPublishing, onClick = onAddMorePhotos)
+                                    .testTag("create_add_more_photos_tile"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Add,
+                                        contentDescription = "Add more photos",
+                                        tint = InstagramBlue,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Text(
+                                        text = "Add",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = InstagramBlue
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Gallery Picker (Multi-Photo or Video)
+        val canAppendPhotos = format == CreateFormat.POST && !isVideo && selectedUris.isNotEmpty()
         Button(
-            onClick = onOpenGallery,
-            enabled = !isPublishing,
+            onClick = if (canAppendPhotos) onAddMorePhotos else onOpenGallery,
+            enabled = !isPublishing && (!canAppendPhotos || selectedUris.size < 10),
             colors = ButtonDefaults.buttonColors(
                 containerColor = InstagramBlue,
                 contentColor = Color.White
@@ -312,7 +549,12 @@ fun CreateMediaPickerStep(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "Choose Photo or Video from Gallery",
+                text = when {
+                    canAppendPhotos && selectedUris.size >= 10 -> "Maximum 10 Photos Selected"
+                    canAppendPhotos -> "Add More Photos (${selectedUris.size}/10)"
+                    format == CreateFormat.POST -> "Choose Photos or Video from Gallery"
+                    else -> "Choose Photo or Video from Gallery"
+                },
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
             )
         }
@@ -324,7 +566,7 @@ fun CreateMediaPickerStep(
         ) {
             OutlinedButton(
                 onClick = onTakePhoto,
-                enabled = !isPublishing,
+                enabled = !isPublishing && !(format == CreateFormat.POST && !isVideo && selectedUris.size >= 10),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .weight(1f)
@@ -361,7 +603,7 @@ fun CreateMediaPickerStep(
             }
         }
 
-        if (selectedUri != null || format == CreateFormat.STORY) {
+        if (selectedUris.isNotEmpty() || format == CreateFormat.STORY) {
             Button(
                 onClick = onContinue,
                 enabled = !isPublishing,
@@ -376,7 +618,11 @@ fun CreateMediaPickerStep(
                     .testTag("create_picker_continue_button")
             ) {
                 Text(
-                    text = if (selectedUri != null) "Next: Crop & Filters" else "Next: Write Text Story",
+                    text = when {
+                        selectedUris.size > 1 -> "Next: Crop & Filters (${selectedUris.size} photos)"
+                        selectedUris.isNotEmpty() -> "Next: Crop & Filters"
+                        else -> "Next: Write Text Story"
+                    },
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                 )
             }
@@ -386,7 +632,9 @@ fun CreateMediaPickerStep(
 
 @Composable
 fun CreateCropAndFilterStep(
-    mediaUri: Uri,
+    mediaUris: List<Uri>,
+    activeIndex: Int,
+    onActiveIndexChange: (Int) -> Unit,
     isVideo: Boolean,
     cropSpec: MediaCropSpec,
     selectedFilter: PostFilter,
@@ -395,6 +643,9 @@ fun CreateCropAndFilterStep(
     onNext: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val safeIndex = activeIndex.coerceIn(0, (mediaUris.size - 1).coerceAtLeast(0))
+    val activeUri = mediaUris.getOrNull(safeIndex) ?: return
+    val isCarousel = !isVideo && mediaUris.size > 1
     val activeColorMatrix = remember(selectedFilter) {
         ColorMatrix(selectedFilter.colorMatrixValues())
     }
@@ -427,7 +678,7 @@ fun CreateCropAndFilterStep(
 
                 if (isVideo) {
                     CreateVideoPreviewBox(
-                        videoUri = mediaUri,
+                        videoUri = activeUri,
                         modifier = Modifier.fillMaxSize()
                     )
                     Surface(
@@ -445,38 +696,102 @@ fun CreateCropAndFilterStep(
                         )
                     }
                 } else {
-                    AsyncImage(
-                        model = mediaUri,
-                        contentDescription = "Crop and filter preview",
-                        contentScale = ContentScale.Crop,
-                        colorFilter = ColorFilter.colorMatrix(activeColorMatrix),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .pointerInput(cropSpec.targetAspectRatio) {
-                                detectTransformGestures { _, pan, zoom, _ ->
-                                    val newScale = (cropSpec.scale * zoom).coerceIn(1f, 3f)
-                                    val maxOffsetX = (frameWidthPx * (newScale - 1f) / 2f).coerceAtLeast(frameWidthPx * 0.25f)
-                                    val maxOffsetY = (frameHeightPx * (newScale - 1f) / 2f).coerceAtLeast(frameHeightPx * 0.25f)
-                                    val deltaXFraction = pan.x / maxOffsetX
-                                    val deltaYFraction = pan.y / maxOffsetY
-                                    onCropSpecChange(
-                                        cropSpec.copy(
-                                            scale = newScale,
-                                            offsetXFraction = (cropSpec.offsetXFraction + deltaXFraction).coerceIn(-1f, 1f),
-                                            offsetYFraction = (cropSpec.offsetYFraction + deltaYFraction).coerceIn(-1f, 1f)
+                    if (isCarousel) {
+                        val pagerState = rememberPagerState(
+                            initialPage = safeIndex,
+                            pageCount = { mediaUris.size }
+                        )
+                        LaunchedEffect(safeIndex, mediaUris.size) {
+                            if (pagerState.currentPage != safeIndex && safeIndex < mediaUris.size) {
+                                pagerState.animateScrollToPage(safeIndex)
+                            }
+                        }
+                        LaunchedEffect(pagerState.currentPage) {
+                            if (pagerState.currentPage != safeIndex) {
+                                onActiveIndexChange(pagerState.currentPage)
+                            }
+                        }
+
+                        HorizontalPager(
+                            state = pagerState,
+                            userScrollEnabled = cropSpec.scale <= 1.01f,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("create_edit_carousel_pager")
+                        ) { page ->
+                            val transformModifier = if (cropSpec.scale > 1.01f) {
+                                Modifier.pointerInput(cropSpec.targetAspectRatio, page) {
+                                    detectTransformGestures { _, pan, zoom, _ ->
+                                        val newScale = (cropSpec.scale * zoom).coerceIn(1f, 3f)
+                                        val maxOffsetX = (frameWidthPx * (newScale - 1f) / 2f).coerceAtLeast(frameWidthPx * 0.25f)
+                                        val maxOffsetY = (frameHeightPx * (newScale - 1f) / 2f).coerceAtLeast(frameHeightPx * 0.25f)
+                                        val deltaXFraction = pan.x / maxOffsetX
+                                        val deltaYFraction = pan.y / maxOffsetY
+                                        onCropSpecChange(
+                                            cropSpec.copy(
+                                                scale = newScale,
+                                                offsetXFraction = (cropSpec.offsetXFraction + deltaXFraction).coerceIn(-1f, 1f),
+                                                offsetYFraction = (cropSpec.offsetYFraction + deltaYFraction).coerceIn(-1f, 1f)
+                                            )
                                         )
-                                    )
+                                    }
                                 }
+                            } else {
+                                Modifier
                             }
-                            .graphicsLayer {
-                                val maxShiftX = (frameWidthPx * (cropSpec.scale - 1f) / 2f).coerceAtLeast(frameWidthPx * 0.12f)
-                                val maxShiftY = (frameHeightPx * (cropSpec.scale - 1f) / 2f).coerceAtLeast(frameHeightPx * 0.12f)
-                                scaleX = cropSpec.scale
-                                scaleY = cropSpec.scale
-                                translationX = cropSpec.offsetXFraction * maxShiftX
-                                translationY = cropSpec.offsetYFraction * maxShiftY
-                            }
-                    )
+
+                            AsyncImage(
+                                model = mediaUris[page],
+                                contentDescription = "Crop and filter preview ${page + 1}",
+                                contentScale = ContentScale.Crop,
+                                colorFilter = ColorFilter.colorMatrix(activeColorMatrix),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(transformModifier)
+                                    .graphicsLayer {
+                                        val maxShiftX = (frameWidthPx * (cropSpec.scale - 1f) / 2f).coerceAtLeast(frameWidthPx * 0.12f)
+                                        val maxShiftY = (frameHeightPx * (cropSpec.scale - 1f) / 2f).coerceAtLeast(frameHeightPx * 0.12f)
+                                        scaleX = cropSpec.scale
+                                        scaleY = cropSpec.scale
+                                        translationX = cropSpec.offsetXFraction * maxShiftX
+                                        translationY = cropSpec.offsetYFraction * maxShiftY
+                                    }
+                            )
+                        }
+                    } else {
+                        AsyncImage(
+                            model = activeUri,
+                            contentDescription = "Crop and filter preview",
+                            contentScale = ContentScale.Crop,
+                            colorFilter = ColorFilter.colorMatrix(activeColorMatrix),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(cropSpec.targetAspectRatio) {
+                                    detectTransformGestures { _, pan, zoom, _ ->
+                                        val newScale = (cropSpec.scale * zoom).coerceIn(1f, 3f)
+                                        val maxOffsetX = (frameWidthPx * (newScale - 1f) / 2f).coerceAtLeast(frameWidthPx * 0.25f)
+                                        val maxOffsetY = (frameHeightPx * (newScale - 1f) / 2f).coerceAtLeast(frameHeightPx * 0.25f)
+                                        val deltaXFraction = pan.x / maxOffsetX
+                                        val deltaYFraction = pan.y / maxOffsetY
+                                        onCropSpecChange(
+                                            cropSpec.copy(
+                                                scale = newScale,
+                                                offsetXFraction = (cropSpec.offsetXFraction + deltaXFraction).coerceIn(-1f, 1f),
+                                                offsetYFraction = (cropSpec.offsetYFraction + deltaYFraction).coerceIn(-1f, 1f)
+                                            )
+                                        )
+                                    }
+                                }
+                                .graphicsLayer {
+                                    val maxShiftX = (frameWidthPx * (cropSpec.scale - 1f) / 2f).coerceAtLeast(frameWidthPx * 0.12f)
+                                    val maxShiftY = (frameHeightPx * (cropSpec.scale - 1f) / 2f).coerceAtLeast(frameHeightPx * 0.12f)
+                                    scaleX = cropSpec.scale
+                                    scaleY = cropSpec.scale
+                                    translationX = cropSpec.offsetXFraction * maxShiftX
+                                    translationY = cropSpec.offsetYFraction * maxShiftY
+                                }
+                        )
+                    }
 
                     // 3x3 Rule-of-thirds crop grid overlay
                     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -552,6 +867,48 @@ fun CreateCropAndFilterStep(
                             }
                         }
                     }
+
+                    if (isCarousel) {
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.68f),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(10.dp)
+                                .testTag("create_edit_carousel_counter")
+                        ) {
+                            Text(
+                                text = "${safeIndex + 1}/${mediaUris.size}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isCarousel) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("create_edit_carousel_dots"),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(mediaUris.size) { idx ->
+                    val isCurrent = idx == safeIndex
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 3.dp)
+                            .size(if (isCurrent) 7.dp else 5.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isCurrent) InstagramBlue
+                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                            )
+                    )
                 }
             }
         }
@@ -615,7 +972,11 @@ fun CreateCropAndFilterStep(
         // Basic Filters Strip
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                text = if (isVideo) "Cover Filters" else "Filters",
+                text = when {
+                    isVideo -> "Cover Filters"
+                    isCarousel -> "Filters (applies to all ${mediaUris.size} photos)"
+                    else -> "Filters"
+                },
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.padding(horizontal = 16.dp)
@@ -667,7 +1028,7 @@ fun CreateCropAndFilterStep(
                                 }
                             } else {
                                 AsyncImage(
-                                    model = mediaUri,
+                                    model = activeUri,
                                     contentDescription = filter.label,
                                     contentScale = ContentScale.Crop,
                                     colorFilter = ColorFilter.colorMatrix(thumbMatrix),

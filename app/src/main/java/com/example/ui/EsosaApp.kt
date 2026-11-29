@@ -1247,9 +1247,9 @@ private fun EsosaSocialShell(
                                         uploadProgress = socialUploadProgress,
                                         actionError = socialActionError,
                                         suggestedUsernames = suggestedTagUsernames,
-                                        onPublishPostOrReel = { uri, type, caption, location, audio, ratio, isVideo, cropSpec, filter, taggedUsernames ->
+                                        onPublishPostOrReel = { uris, type, caption, location, audio, ratio, isVideo, cropSpec, filter, taggedUsernames ->
                                             socialViewModel.publishPostOrReel(
-                                                imageUri = uri,
+                                                imageUris = uris,
                                                 mediaType = type,
                                                 caption = caption,
                                                 location = location,
@@ -2034,7 +2034,7 @@ private fun SocialTopicOrUserSheet(
                 ) {
                     items(matchingPosts, key = { it.id }) { post ->
                         AsyncImage(
-                            model = post.imageUrl,
+                            model = post.displayImageUrls.firstOrNull().orEmpty(),
                             contentDescription = post.caption.ifBlank { post.authorUsername },
                             contentScale = ContentScale.Crop,
                             modifier = Modifier

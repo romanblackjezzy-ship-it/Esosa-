@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.FilterNone
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -1079,7 +1080,7 @@ fun InstagramProfileScreen(
                                         .testTag("profile_grid_tile_${post.id}")
                                 ) {
                                     AsyncImage(
-                                        model = post.imageUrl,
+                                        model = post.displayImageUrls.firstOrNull().orEmpty(),
                                         contentDescription = post.caption.ifBlank { "Post" },
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
@@ -1094,6 +1095,24 @@ fun InstagramProfileScreen(
                                                 .padding(6.dp)
                                                 .size(18.dp)
                                         )
+                                    } else if (post.isCarousel) {
+                                        Surface(
+                                            color = Color.Black.copy(alpha = 0.48f),
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(5.dp)
+                                                .testTag("profile_grid_carousel_badge_${post.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.FilterNone,
+                                                contentDescription = "Multiple photos",
+                                                tint = Color.White,
+                                                modifier = Modifier
+                                                    .padding(3.dp)
+                                                    .size(14.dp)
+                                            )
+                                        }
                                     }
                                 }
                             } else {
@@ -1237,11 +1256,39 @@ fun InstagramProfileScreen(
                                                 }
                                         ) {
                                             AsyncImage(
-                                                model = savedItem.imageUrl,
+                                                model = savedItem.displayImageUrls.firstOrNull().orEmpty(),
                                                 contentDescription = savedItem.caption.ifBlank { "Saved post" },
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier.fillMaxSize()
                                             )
+                                            if (savedItem.mediaType == SocialMediaType.REEL) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.PlayCircle,
+                                                    contentDescription = "Reel",
+                                                    tint = Color.White,
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(6.dp)
+                                                        .size(18.dp)
+                                                )
+                                            } else if (savedItem.isCarousel) {
+                                                Surface(
+                                                    color = Color.Black.copy(alpha = 0.48f),
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(5.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.FilterNone,
+                                                        contentDescription = "Multiple photos",
+                                                        tint = Color.White,
+                                                        modifier = Modifier
+                                                            .padding(3.dp)
+                                                            .size(14.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     } else {
                                         Spacer(modifier = Modifier.weight(1f).aspectRatio(1f))

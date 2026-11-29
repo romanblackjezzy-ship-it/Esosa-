@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FilterNone
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Search
@@ -374,7 +375,7 @@ fun InstagramExploreScreen(
                                             .testTag("explore_trending_tile_${post.id}")
                                     ) {
                                         AsyncImage(
-                                            model = post.imageUrl,
+                                            model = post.displayImageUrls.firstOrNull().orEmpty(),
                                             contentDescription = post.caption.ifBlank { post.authorUsername },
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
@@ -425,6 +426,23 @@ fun InstagramExploreScreen(
                                                     .padding(6.dp)
                                                     .size(16.dp)
                                             )
+                                        } else if (post.isCarousel) {
+                                            Surface(
+                                                color = Color.Black.copy(alpha = 0.5f),
+                                                shape = RoundedCornerShape(6.dp),
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.FilterNone,
+                                                    contentDescription = "Multiple photos",
+                                                    tint = Color.White,
+                                                    modifier = Modifier
+                                                        .padding(3.dp)
+                                                        .size(13.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -554,7 +572,7 @@ fun InstagramExploreScreen(
                                         .testTag("explore_tile_${post.id}")
                                 ) {
                                     AsyncImage(
-                                        model = post.imageUrl,
+                                        model = post.displayImageUrls.firstOrNull().orEmpty(),
                                         contentDescription = post.caption.ifBlank { post.authorUsername },
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
@@ -574,6 +592,24 @@ fun InstagramExploreScreen(
                                                 modifier = Modifier
                                                     .padding(2.dp)
                                                     .size(16.dp)
+                                            )
+                                        }
+                                    } else if (post.isCarousel) {
+                                        Surface(
+                                            color = Color.Black.copy(alpha = 0.5f),
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(6.dp)
+                                                .testTag("explore_grid_carousel_badge_${post.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.FilterNone,
+                                                contentDescription = "Multiple photos",
+                                                tint = Color.White,
+                                                modifier = Modifier
+                                                    .padding(3.dp)
+                                                    .size(14.dp)
                                             )
                                         }
                                     }
