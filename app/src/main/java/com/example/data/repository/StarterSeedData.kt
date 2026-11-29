@@ -38,28 +38,7 @@ internal object StarterSeedData {
     )
 
     fun starterRooms(now: Long): List<ChatRoomEntity> {
-        return listOf(
-            ChatRoomEntity(
-                id = ChatRepository.SAVED_MESSAGES_ROOM_ID,
-                title = "Saved Messages",
-                topic = "Personal vault for notes, links, voice memos & photos",
-                chatKind = ChatKind.SAVED.id,
-                roomCode = "SAVED",
-                memberCount = 1,
-                isPinned = true,
-                unreadCount = 0,
-                lastMessageText = "",
-                lastMessageSenderName = "",
-                lastMessageIsMine = true,
-                lastMessageAtMillis = now,
-                createdAtMillis = now,
-                updatedAtMillis = now,
-                avatarKey = "saved",
-                handle = "saved",
-                isOnline = true,
-                onlineStatusText = "Private personal storage"
-            )
-        )
+    return emptyList()
     }
 
     fun starterMessages(@Suppress("UNUSED_PARAMETER") now: Long): List<RoomMessageEntity> = emptyList()
