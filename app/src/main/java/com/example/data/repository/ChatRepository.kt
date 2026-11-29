@@ -451,20 +451,28 @@ class ChatRepository(
     }
 
     suspend fun ensureStarterChats(): Result<Unit> {
-        return try {
-            cleanupLegacyDemoData()
-            val uid = currentUserId()
-            if (uid != LocalProfilePreferences.LOCAL_USER_ID && syncService != null) {
-                ensurePersonalSavedVault(uid)
-            } else if (dao.getRoomCount() == 0) {
-                dao.upsertRooms(StarterSeedData.starterRooms(System.currentTimeMillis()))
+    return try {
+        cleanupLegacyDemoData()
+
+        // Force delete any existing Saved Messages
+        dao.deleteRoomById(SAVED_MESSAGES_ROOM_ID)
+        dao.deleteRoomById("saved_messages")
+
+        val allRooms = dao.observeRoomsOnce()
+        allRooms.forEach { room ->
+            if (room.chatKind == ChatKind.SAVED.id ||
+                room.title.equals("Saved Messages", ignoreCase = true) ||
+                room.id.startsWith("saved_")) {
+                dao.deleteRoomById(room.id)
             }
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
         }
+
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+          }
     }
 
     fun observeRooms(): Flow<List<ChatRoom>> =
@@ -624,108 +632,108 @@ class ChatRepository(
     }
 
     suspend fun createRoom(
-        rawTitle: String,
-        rawTopic: String,
-        chatKind: ChatKind = ChatKind.GROUP,
-        initialMembers: List<String> = emptyList(),
-        isPublic: Boolean = true
-    ): Result<String> {
-        return try {
-            val trimmedTitle = rawTitle.trim()
-            val trimmedTopic = rawTopic.trim()
-            val title: String
-            val topic: String
-            val handle: String
-            val members: List<String>
+    rawTitle: String,
+    rawTopic: String,
+    chatKind: ChatKind = ChatKind.GROUP,
+    initialMembers: List<String> = emptyList(),
+    isPublic: Boolean = true
+): Result<String> {
+    return try {
+        val trimmedTitle = rawTitle.trim()
+        val trimmedTopic = rawTopic.trim()
+        val title: String
+        val topic: String
+        val handle: String
+        val members: List<String>
 
-            if (chatKind == ChatKind.DIRECT) {
-                val candidateEmail = when {
-                    isValidEmail(trimmedTitle) -> trimmedTitle.lowercase().take(120)
-                    isValidEmail(trimmedTopic) -> trimmedTopic.lowercase().take(120)
-                    else -> throw IllegalArgumentException("Please enter a valid email address.")
-                }
-                title = if (isValidEmail(trimmedTitle) || trimmedTitle.isBlank()) {
-                    deriveDisplayNameFromEmail(candidateEmail)
-                } else {
-                    trimmedTitle.take(80)
-                }
-                topic = candidateEmail
-                handle = candidateEmail
-                members = listOf("You", candidateEmail)
-            } else {
-                title = trimmedTitle.take(80)
-                require(title.isNotEmpty()) { "Chat name cannot be empty." }
-                topic = trimmedTopic.take(160)
-                handle = title.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(60)
-                members = when (chatKind) {
-                    ChatKind.GROUP -> (listOf("You") + initialMembers).distinct()
-                    else -> listOf("You")
-                }
+        if (chatKind == ChatKind.DIRECT) {
+            val input = trimmedTitle.ifBlank { trimmedTopic }.trim().removePrefix("@")
+            if (input.length < 2) {
+                throw IllegalArgumentException("Please enter a valid username.")
             }
 
-            val uid = currentUserId()
-            val now = System.currentTimeMillis()
-            val roomId = "chat_${now}_${UUID.randomUUID().toString().take(8)}"
-            val roomCode = generateRoomCode()
-            val admins = if (chatKind == ChatKind.GROUP || chatKind == ChatKind.CHANNEL) {
-                listOf("You")
+            title = if (input.contains("@")) {
+                deriveDisplayNameFromEmail(input)
             } else {
-                emptyList()
+                input.take(40)
             }
-            val kindLabel = when (chatKind) {
-                ChatKind.CHANNEL -> if (isPublic) "Public channel created" else "Private channel created"
-                ChatKind.DIRECT -> "Direct chat started"
-                ChatKind.SAVED -> "Saved Messages ready"
-                ChatKind.GROUP -> "Group created"
+            topic = input
+            handle = input
+            members = listOf("You", input)
+        } else {
+            title = trimmedTitle.take(80)
+            require(title.isNotEmpty()) { "Chat name cannot be empty." }
+            topic = trimmedTopic.take(160)
+            handle = title.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(60)
+            members = when (chatKind) {
+                ChatKind.GROUP -> (listOf("You") + initialMembers).distinct()
+                else -> listOf("You")
             }
-            val domainRoom = ChatRoom(
-                id = roomId,
-                title = title,
-                topic = topic,
-                chatKind = chatKind,
-                roomCode = roomCode,
-                ownerId = uid,
-                memberUids = listOf(uid),
-                memberCount = members.size,
-                isPinned = false,
-                unreadCount = 0,
-                lastMessageText = topic.ifBlank { kindLabel },
-                lastMessageSenderName = "",
-                lastMessageIsMine = false,
-                lastMessageAtMillis = now,
-                createdAtMillis = now,
-                updatedAtMillis = now,
-                handle = handle,
-                isOnline = chatKind == ChatKind.DIRECT,
-                onlineStatusText = when (chatKind) {
-                    ChatKind.CHANNEL -> if (isPublic) "Public Channel" else "Private Channel"
-                    ChatKind.DIRECT -> "online"
-                    ChatKind.GROUP -> "${members.size} members"
-                    ChatKind.SAVED -> "Personal cloud storage"
-                },
-                memberNames = members,
-                adminNames = admins,
-                subscriberCount = if (chatKind == ChatKind.CHANNEL) 1 else 0,
-                isSubscribed = true,
-                isPublic = isPublic
-            )
-            dao.upsertRoom(domainRoom.toEntity())
-            val remoteResult = if (uid != LocalProfilePreferences.LOCAL_USER_ID && syncService != null) {
-                runFirestoreWrite { syncService.createRoomAndInvite(uid, domainRoom) }
-            } else {
-                Result.success(Unit)
-            }
-            remoteResult.fold(
-                onSuccess = { Result.success(roomId) },
-                onFailure = { err -> Result.failure(err) }
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
         }
-    }
 
+        val uid = currentUserId()
+        val now = System.currentTimeMillis()
+        val roomId = "chat_\( {now}_ \){UUID.randomUUID().toString().take(8)}"
+        val roomCode = generateRoomCode()
+        val admins = if (chatKind == ChatKind.GROUP || chatKind == ChatKind.CHANNEL) {
+            listOf("You")
+        } else {
+            emptyList()
+        }
+        val kindLabel = when (chatKind) {
+            ChatKind.CHANNEL -> if (isPublic) "Public channel created" else "Private channel created"
+            ChatKind.DIRECT -> "Direct chat started"
+            ChatKind.SAVED -> "Saved Messages ready"
+            ChatKind.GROUP -> "Group created"
+        }
+        val domainRoom = ChatRoom(
+            id = roomId,
+            title = title,
+            topic = topic,
+            chatKind = chatKind,
+            roomCode = roomCode,
+            ownerId = uid,
+            memberUids = listOf(uid),
+            memberCount = members.size,
+            isPinned = false,
+            unreadCount = 0,
+            lastMessageText = topic.ifBlank { kindLabel },
+            lastMessageSenderName = "",
+            lastMessageIsMine = false,
+            lastMessageAtMillis = now,
+            createdAtMillis = now,
+            updatedAtMillis = now,
+            handle = handle,
+            isOnline = chatKind == ChatKind.DIRECT,
+            onlineStatusText = when (chatKind) {
+                ChatKind.CHANNEL -> if (isPublic) "Public Channel" else "Private Channel"
+                ChatKind.DIRECT -> "online"
+                ChatKind.GROUP -> "${members.size} members"
+                ChatKind.SAVED -> "Personal cloud storage"
+            },
+            memberNames = members,
+            adminNames = admins,
+            subscriberCount = if (chatKind == ChatKind.CHANNEL) 1 else 0,
+            isSubscribed = true,
+            isPublic = isPublic
+        )
+        dao.upsertRoom(domainRoom.toEntity())
+        val remoteResult = if (uid != LocalProfilePreferences.LOCAL_USER_ID && syncService != null) {
+            runFirestoreWrite { syncService.createRoomAndInvite(uid, domainRoom) }
+        } else {
+            Result.success(Unit)
+        }
+        remoteResult.fold(
+            onSuccess = { Result.success(roomId) },
+            onFailure = { err -> Result.failure(err) }
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+}
+                
     suspend fun joinRoomByCode(rawCode: String): Result<String> {
         val uid = currentUserId()
         if (uid == LocalProfilePreferences.LOCAL_USER_ID || syncService == null) {
