@@ -673,7 +673,7 @@ class ChatRepository(
 
         val uid = currentUserId()
         val now = System.currentTimeMillis()
-        val roomId = "chat_\( {now}_ \){UUID.randomUUID().toString().take(8)}"
+        val roomId = "chat_${now}_${UUID.randomUUID().toString().take(8)}"
         val roomCode = generateRoomCode()
         val admins = if (chatKind == ChatKind.GROUP || chatKind == ChatKind.CHANNEL) {
             listOf("You")
