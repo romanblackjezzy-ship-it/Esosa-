@@ -2,7 +2,6 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -41,15 +40,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Comment
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoCamera
@@ -144,10 +139,10 @@ fun ConversationMessageBubble(
     }
     val alignedEnd = isMine && !isChannelPost
     val bubbleShape = RoundedCornerShape(
-        topStart = 18.dp,
-        topEnd = 18.dp,
-        bottomStart = if (!alignedEnd && isLastInGroup) 4.dp else 18.dp,
-        bottomEnd = if (alignedEnd && isLastInGroup) 4.dp else 18.dp
+        topStart = if (!alignedEnd && !isFirstInGroup) 8.dp else 22.dp,
+        topEnd = if (alignedEnd && !isFirstInGroup) 8.dp else 22.dp,
+        bottomStart = if (!alignedEnd && !isLastInGroup) 8.dp else 22.dp,
+        bottomEnd = if (alignedEnd && !isLastInGroup) 8.dp else 22.dp
     )
 
     val isPureSticker = message.messageType == "sticker" &&
@@ -158,12 +153,12 @@ fun ConversationMessageBubble(
     val bubbleColor = if (isPureSticker) {
         Color.Transparent
     } else if (isMine) {
-        telegram.outgoingBubble
+        Color(0xFF3797EF)
     } else {
         telegram.incomingBubble
     }
-    val textColor = if (isMine) telegram.onOutgoingBubble else telegram.onIncomingBubble
-    val metaColor = if (isMine) telegram.outgoingMeta else telegram.incomingMeta
+    val textColor = if (isMine && !isPureSticker) Color.White else telegram.onIncomingBubble
+    val metaColor = if (isMine && !isPureSticker) Color.White.copy(alpha = 0.8f) else telegram.incomingMeta
 
     val bubbleBorder = when {
         isHighlighted -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
@@ -210,49 +205,83 @@ fun ConversationMessageBubble(
                 )
             }
 
-            Surface(
-                color = bubbleColor,
-                contentColor = textColor,
-                border = bubbleBorder,
-                shadowElevation = 0.dp,
-                shape = bubbleShape,
-                modifier = Modifier
-                    .clip(bubbleShape)
-                    .combinedClickable(
-                        onClick = onOpenActionSheet,
-                        onLongClick = {
-                            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onOpenReactionPicker()
-                        },
-                        onLongClickLabel = "React with emoji"
-                    )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(
-                        horizontal = if (isPureSticker) 6.dp else 13.dp,
-                        vertical = if (isPureSticker) 4.dp else 9.dp
-                    )
-                ) {
-                    if (!message.forwardedFromName.isNullOrBlank()) {
-                        Text(
-                            text = "Forwarded from ${message.forwardedFromName}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(bottom = 3.dp)
+                if (alignedEnd) {
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button, onClickLabel = "React to message") {
+                                onOpenReactionPicker()
+                            }
+                            .testTag("react_button_${message.id}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.EmojiEmotions,
+                            contentDescription = "Add reaction",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                            modifier = Modifier.size(18.dp)
                         )
                     }
+                }
 
-                    if (showSenderHeader && isFirstInGroup) {
-                        Text(
-                            text = message.senderName,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .padding(bottom = 2.dp)
-                                .clickable { onUsernameClick(message.senderName) }
-                                .testTag("bubble_author_name_${message.id}")
+                Surface(
+                    color = bubbleColor,
+                    contentColor = textColor,
+                    border = bubbleBorder,
+                    shadowElevation = 0.dp,
+                    shape = bubbleShape,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .clip(bubbleShape)
+                        .then(
+                            if (isMine && !isPureSticker) {
+                                Modifier.background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(Color(0xFF5B51D8), Color(0xFF3797EF))
+                                    )
+                                )
+                            } else Modifier
                         )
-                    }
+                        .combinedClickable(
+                            onClick = onOpenActionSheet,
+                            onLongClick = {
+                                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onOpenReactionPicker()
+                            },
+                            onLongClickLabel = "React with emoji"
+                        )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(
+                            horizontal = if (isPureSticker) 6.dp else 14.dp,
+                            vertical = if (isPureSticker) 4.dp else 10.dp
+                        )
+                    ) {
+                        if (!message.forwardedFromName.isNullOrBlank()) {
+                            Text(
+                                text = "Forwarded from ${message.forwardedFromName}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
+                                color = metaColor,
+                                modifier = Modifier.padding(bottom = 3.dp)
+                            )
+                        }
+
+                        if (showSenderHeader && isFirstInGroup) {
+                            Text(
+                                text = message.senderName,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .padding(bottom = 3.dp)
+                                    .clickable { onUsernameClick(message.senderName) }
+                                    .testTag("bubble_author_name_${message.id}")
+                            )
+                        }
 
                     if (!message.replyToPreviewText.isNullOrBlank()) {
                         Surface(
@@ -429,114 +458,110 @@ fun ConversationMessageBubble(
                         }
                     }
 
-                    if (message.scheduledForMillis != null) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Scheduled for ${formatMessageTime(message.scheduledForMillis)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-
-                    Spacer(Modifier.height(3.dp))
-                    Row(
-                        modifier = Modifier.align(Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(CircleShape)
-                                .clickable(role = Role.Button, onClickLabel = "React to message") {
-                                    onOpenReactionPicker()
-                                }
-                                .testTag("react_button_${message.id}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.EmojiEmotions,
-                                contentDescription = "Add reaction",
-                                tint = metaColor,
-                                modifier = Modifier.size(16.dp)
+                        if (message.scheduledForMillis != null) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Scheduled for ${formatMessageTime(message.scheduledForMillis)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = metaColor
                             )
                         }
-                        if (isMine) {
-                            Box(
+
+                        if (isChannelPost) {
+                            Spacer(Modifier.height(6.dp))
+                            Surface(
+                                color = textColor.copy(alpha = 0.08f),
+                                shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(CircleShape)
-                                    .clickable(role = Role.Button, onClickLabel = "Delete message") { onDelete() }
-                                    .testTag("delete_room_message_${message.id}"),
-                                contentAlignment = Alignment.Center
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(onClick = onOpenComments)
+                                    .testTag("channel_comments_button_${message.id}")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.DeleteOutline,
-                                    contentDescription = "Delete message",
-                                    tint = metaColor,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Comment,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (commentCount == 0) "Leave a comment"
+                                        else "$commentCount comment${if (commentCount == 1) "" else "s"}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                         }
-                        if (isChannelPost && message.viewCount > 0) {
-                            Icon(
-                                imageVector = Icons.Filled.Visibility,
-                                contentDescription = null,
-                                tint = metaColor,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text("${message.viewCount}", style = MaterialTheme.typography.labelSmall, color = metaColor)
-                        }
-                        if (message.isEdited) {
-                            Text("edited", style = MaterialTheme.typography.labelSmall, color = metaColor)
-                        }
-                        Text(
-                            text = formatMessageTime(message.createdAtMillis),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = metaColor,
-                            modifier = Modifier.testTag("room_message_timestamp_${message.id}")
-                        )
-                        if (isMine) {
-                            Icon(
-                                imageVector = Icons.Filled.DoneAll,
-                                contentDescription = "Read",
-                                tint = telegram.checkTint,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
                     }
+                }
 
-                    if (isChannelPost) {
-                        Spacer(Modifier.height(6.dp))
-                        Surface(
-                            color = textColor.copy(alpha = 0.08f),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable(onClick = onOpenComments)
-                                .testTag("channel_comments_button_${message.id}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Comment,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = if (commentCount == 0) "Leave a comment"
-                                    else "$commentCount comment${if (commentCount == 1) "" else "s"}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                if (!alignedEnd) {
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button, onClickLabel = "React to message") {
+                                onOpenReactionPicker()
                             }
-                        }
+                            .testTag("react_button_${message.id}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.EmojiEmotions,
+                            contentDescription = "Add reaction",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
+                }
+            }
+
+            Row(
+                modifier = Modifier.padding(top = 2.dp, start = 4.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (isChannelPost && message.viewCount > 0) {
+                    Icon(
+                        imageVector = Icons.Filled.Visibility,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = "${message.viewCount}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (message.isEdited) {
+                    Text(
+                        text = "Edited",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    text = formatMessageTime(message.createdAtMillis),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("room_message_timestamp_${message.id}")
+                )
+                if (isMine && isLastInGroup) {
+                    Text(
+                        text = "Seen",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
@@ -628,11 +653,6 @@ fun ConversationBottomComposer(
     modifier: Modifier = Modifier
 ) {
     val telegram = MaterialTheme.telegramColors
-    val attachRotation by animateFloatAsState(
-        targetValue = if (showMediaSection) 45f else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "attach_button_rotation"
-    )
 
     Column(
         modifier = modifier
@@ -827,74 +847,45 @@ fun ConversationBottomComposer(
             } else {
                 Surface(
                     color = telegram.composerBar,
-                    shadowElevation = 4.dp,
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                     modifier = Modifier.fillMaxWidth().testTag("conversation_bottom_bar")
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
+                        Surface(
+                            color = telegram.composerInput,
+                            shape = RoundedCornerShape(26.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.Bottom,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
-                            IconButton(
-                                onClick = onToggleMediaSection,
-                                enabled = room != null && !isSendingMessage,
+                            Row(
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (showMediaSection) MaterialTheme.colorScheme.primaryContainer
-                                        else Color.Transparent
-                                    )
-                                    .testTag("room_attach_button")
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Add,
-                                    contentDescription = stringResource(R.string.conversation_toggle_media_section),
-                                    tint = if (showMediaSection) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.rotate(attachRotation)
-                                )
-                            }
+                                IconButton(
+                                    onClick = onLaunchCamera,
+                                    enabled = room != null && !isSendingMessage && photoUploadProgress == null,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("room_camera_button")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF0095F6)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.PhotoCamera,
+                                            contentDescription = stringResource(R.string.room_camera_capture),
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
 
-                            IconButton(
-                                onClick = onToggleStickerTray,
-                                modifier = Modifier.minimumInteractiveComponentSize().testTag("room_sticker_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.EmojiEmotions,
-                                    contentDescription = "Stickers & GIFs",
-                                    tint = if (showStickerTray) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            IconButton(
-                                onClick = onLaunchCamera,
-                                enabled = room != null && !isSendingMessage && photoUploadProgress == null,
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF0095F6))
-                                    .testTag("room_camera_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.PhotoCamera,
-                                    contentDescription = stringResource(R.string.room_camera_capture),
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-
-                            Surface(
-                                color = telegram.composerInput,
-                                shape = RoundedCornerShape(24.dp),
-                                border = null,
-                                modifier = Modifier.weight(1f)
-                            ) {
                                 TextField(
                                     value = draft,
                                     onValueChange = onDraftChange,
@@ -917,50 +908,65 @@ fun ConversationBottomComposer(
                                         unfocusedIndicatorColor = Color.Transparent,
                                         disabledIndicatorColor = Color.Transparent
                                     ),
-                                    modifier = Modifier.fillMaxWidth().testTag("room_message_input")
+                                    modifier = Modifier.weight(1f).testTag("room_message_input")
                                 )
-                            }
 
-                            if (draft.isBlank() && editingMessage == null) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(
-                                        onClick = onStartVoiceRecording,
-                                        enabled = room != null,
-                                        modifier = Modifier.minimumInteractiveComponentSize().testTag("room_mic_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Mic,
-                                            contentDescription = "Record voice message",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                if (draft.isBlank() && editingMessage == null) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = onStartVoiceRecording,
+                                            enabled = room != null,
+                                            modifier = Modifier.minimumInteractiveComponentSize().testTag("room_mic_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Mic,
+                                                contentDescription = "Record voice message",
+                                                tint = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = onToggleMediaSection,
+                                            enabled = room != null && !isSendingMessage,
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("room_attach_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.PhotoLibrary,
+                                                contentDescription = stringResource(R.string.conversation_toggle_media_section),
+                                                tint = if (showMediaSection) Color(0xFF0095F6)
+                                                else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = onToggleStickerTray,
+                                            modifier = Modifier.minimumInteractiveComponentSize().testTag("room_sticker_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.EmojiEmotions,
+                                                contentDescription = "Stickers & GIFs",
+                                                tint = if (showStickerTray) Color(0xFF0095F6)
+                                                else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
                                     }
-                                    IconButton(
-                                        onClick = { onDraftChange("❤️") },
-                                        enabled = room != null,
-                                        modifier = Modifier.minimumInteractiveComponentSize().testTag("room_heart_button")
+                                } else {
+                                    TextButton(
+                                        onClick = onSendMessage,
+                                        enabled = draft.isNotBlank() && room != null && !isSendingMessage,
+                                        modifier = Modifier
+                                            .padding(end = 4.dp)
+                                            .testTag("room_send_button")
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Favorite,
-                                            contentDescription = "Send Heart",
-                                            tint = Color(0xFFFF3040),
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                }
-                            } else {
-                                TextButton(
-                                    onClick = onSendMessage,
-                                    enabled = draft.isNotBlank() && room != null && !isSendingMessage,
-                                    modifier = Modifier.testTag("room_send_button")
-                                ) {
-                                    if (isSendingMessage) {
-                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                    } else {
-                                        Text(
-                                            text = "Send",
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = Color(0xFF0095F6)
-                                        )
+                                        if (isSendingMessage) {
+                                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                        } else {
+                                            Text(
+                                                text = "Send",
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = Color(0xFF0095F6)
+                                            )
+                                        }
                                     }
                                 }
                             }

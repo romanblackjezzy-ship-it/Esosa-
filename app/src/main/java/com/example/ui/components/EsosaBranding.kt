@@ -126,46 +126,53 @@ fun StoriesStrip(
     modifier: Modifier = Modifier
 ) {
     LazyRow(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("stories_strip"),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item(key = "add_story") {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .width(66.dp)
+                    .width(74.dp)
                     .clickable(onClick = onAddStoryClick)
                     .testTag("add_story_button")
             ) {
-                Box(contentAlignment = Alignment.BottomEnd) {
-                    TelegramAvatarCircle(
-                        title = userProfile.displayName,
-                        seedKey = userProfile.id,
-                        chatKind = ChatKind.DIRECT,
-                        avatarKey = userProfile.avatarKey,
-                        size = 54.dp
-                    )
+                Box(contentAlignment = Alignment.TopCenter) {
                     Box(
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
-                            .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape),
-                        contentAlignment = Alignment.Center
+                        modifier = Modifier.padding(top = 12.dp),
+                        contentAlignment = Alignment.BottomEnd
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Add,
-                            contentDescription = "Post Story",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(12.dp)
+                        InstagramUserAvatar(
+                            displayName = userProfile.displayName.ifBlank { "You" },
+                            photoUrl = userProfile.photoUrl,
+                            seedKey = userProfile.id,
+                            size = 64.dp
+                        )
+                        GradientStoryAddBadge(size = 20.dp)
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(14.dp),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    ) {
+                        Text(
+                            text = "Note...",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                 }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Your Story",
+                    text = "Your note",
                     style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -173,40 +180,27 @@ fun StoriesStrip(
         }
 
         items(stories, key = { it.id }) { story ->
-            val ringBrush = if (story.isViewed) {
-                Brush.linearGradient(
-                    listOf(
-                        MaterialTheme.colorScheme.outlineVariant,
-                        MaterialTheme.colorScheme.outlineVariant
-                    )
-                )
-            } else {
-                Brush.linearGradient(listOf(TelegramAzure, EsosaEmerald))
-            }
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .width(66.dp)
+                    .width(74.dp)
                     .clickable { onOpenStory(story) }
                     .testTag("story_chip_${story.id}")
             ) {
                 Box(
-                    modifier = Modifier
-                        .size(58.dp)
-                        .clip(CircleShape)
-                        .border(2.5.dp, ringBrush, CircleShape)
-                        .padding(3.dp),
+                    modifier = Modifier.padding(top = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    TelegramAvatarCircle(
-                        title = story.authorName,
+                    InstagramUserAvatar(
+                        displayName = story.authorName,
+                        photoUrl = null,
                         seedKey = story.accentSeed,
-                        chatKind = ChatKind.DIRECT,
-                        avatarKey = story.avatarKey,
-                        size = 48.dp
+                        size = 64.dp,
+                        showStoryRing = true,
+                        isStoryViewed = story.isViewed
                     )
                 }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
                     text = story.authorName.substringBefore(" "),
                     style = MaterialTheme.typography.labelSmall,

@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,38 +32,32 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.DoneAll
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Forum
-import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Unarchive
-import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PhotoCamera
-import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -81,11 +76,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
@@ -94,7 +93,6 @@ import com.example.data.model.CallType
 import com.example.data.model.ChannelComment
 import com.example.data.model.ChatKind
 import com.example.data.model.ChatRoom
-import com.example.data.model.ChatWallpaper
 import com.example.data.model.MessageSearchHit
 import com.example.data.model.RoomMessage
 import com.example.data.model.RoomTypingStatus
@@ -102,7 +100,6 @@ import com.example.data.model.StoryItem
 import com.example.data.model.UserProfile
 import com.example.ui.components.ChatSearchBar
 import com.example.ui.components.CreateStoryDialog
-import com.example.ui.components.EsosaBrandLogo
 import com.example.ui.components.RoomsLoadingSkeleton
 import com.example.ui.components.StoriesStrip
 import com.example.ui.components.StoryViewerDialog
@@ -110,6 +107,8 @@ import com.example.ui.components.TelegramAvatarCircle
 import com.example.ui.components.TypingMiniDots
 import com.example.ui.components.buildHighlightedText
 import com.example.ui.components.formatRelativeThreadTime
+import com.example.ui.theme.InstagramBlue
+import com.example.ui.theme.InstagramStoryGradient
 import com.example.ui.theme.telegramColors
 
 enum class ChatFolderFilter(val label: String, val tag: String) {
@@ -185,11 +184,16 @@ fun MessagesScreen(
     onDeleteRoom: (ChatRoom) -> Unit,
     onClearError: () -> Unit,
     onUsernameClick: (String) -> Unit = {},
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showInspector by rememberSaveable { mutableStateOf(false) }
     val allRooms = (roomsState as? UiState.Success)?.data.orEmpty()
     val activeMessages = (activeMessagesState as? UiState.Success)?.data.orEmpty()
+
+    if (onBack != null && selectedRoomId == null) {
+        BackHandler { onBack() }
+    }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isSplitWorkspace = maxWidth >= 700.dp
@@ -197,7 +201,7 @@ fun MessagesScreen(
 
         if (isSplitWorkspace) {
             Row(modifier = Modifier.fillMaxSize()) {
-                TelegramChatsListView(
+                InstagramInboxView(
                     userProfile = userProfile,
                     roomsState = roomsState,
                     stories = stories,
@@ -221,6 +225,7 @@ fun MessagesScreen(
                     onOpenStory = onOpenStory,
                     onPostStory = onPostStory,
                     onClearError = onClearError,
+                    onBack = onBack,
                     modifier = Modifier
                         .widthIn(min = 300.dp, max = 360.dp)
                         .fillMaxHeight()
@@ -318,15 +323,29 @@ fun MessagesScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.padding(24.dp)
                         ) {
-                            EsosaBrandLogo(size = 56.dp)
+                            Surface(
+                                shape = CircleShape,
+                                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onBackground),
+                                color = Color.Transparent,
+                                modifier = Modifier.size(64.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ChatBubbleOutline,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
+                            }
                             Text(
-                                text = "Select a chat to start messaging",
-                                style = MaterialTheme.typography.titleMedium
+                                text = "Your messages",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
                             )
                             Text(
-                                text = "Choose a conversation on the left or create a new group or channel.",
+                                text = "Select a conversation on the left or send a private message to a friend.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }
@@ -397,7 +416,7 @@ fun MessagesScreen(
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
-                TelegramChatsListView(
+                InstagramInboxView(
                     userProfile = userProfile,
                     roomsState = roomsState,
                     stories = stories,
@@ -421,6 +440,7 @@ fun MessagesScreen(
                     onOpenStory = onOpenStory,
                     onPostStory = onPostStory,
                     onClearError = onClearError,
+                    onBack = onBack,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -461,7 +481,7 @@ fun MessagesScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TelegramChatsListView(
+private fun InstagramInboxView(
     userProfile: UserProfile,
     roomsState: UiState<List<ChatRoom>>,
     stories: List<StoryItem>,
@@ -485,10 +505,12 @@ private fun TelegramChatsListView(
     onOpenStory: (StoryItem) -> Unit,
     onPostStory: (String) -> Unit,
     onClearError: () -> Unit,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val telegram = MaterialTheme.telegramColors
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showRequestsSheet by remember { mutableStateOf(false) }
     var selectedFolder by rememberSaveable { mutableStateOf(ChatFolderFilter.ALL) }
     var viewingStory by remember { mutableStateOf<StoryItem?>(null) }
     var showCreateStory by remember { mutableStateOf(false) }
@@ -498,54 +520,72 @@ private fun TelegramChatsListView(
         containerColor = MaterialTheme.colorScheme.surface,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.clickable { showCreateDialog = true }
-                    ) {
-                        Text(
-                            text = userProfile.username.ifBlank { stringResource(R.string.app_name) },
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = telegram.onTopBar
-                        )
-                        Icon(
-                            imageVector = Icons.Filled.KeyboardArrowDown,
-                            contentDescription = "Switch account",
-                            tint = telegram.onTopBar,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = { showCreateDialog = true },
-                        modifier = Modifier.testTag("top_bar_new_chat_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Edit,
-                            contentDescription = "New Message",
-                            tint = telegram.onTopBar
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = telegram.topBarContainer,
-                    titleContentColor = telegram.onTopBar,
-                    actionIconContentColor = telegram.onTopBar
+            Column(modifier = Modifier.background(MaterialTheme.colorScheme.surface)) {
+                TopAppBar(
+                    navigationIcon = {
+                        if (onBack != null) {
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("inbox_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    },
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { showCreateDialog = true }
+                                .padding(horizontal = 4.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = userProfile.username.ifBlank { stringResource(R.string.app_name) },
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 21.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Icon(
+                                imageVector = Icons.Filled.KeyboardArrowDown,
+                                contentDescription = "New message options",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = { showCreateDialog = true },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("top_bar_new_chat_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = "New Message",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        titleContentColor = MaterialTheme.colorScheme.onSurface,
+                        navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                        actionIconContentColor = MaterialTheme.colorScheme.onSurface
+                    )
                 )
-            )
-        },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showCreateDialog = true },
-                shape = CircleShape,
-                containerColor = telegram.sendFab,
-                contentColor = telegram.onSendFab,
-                modifier = Modifier.testTag("create_room_fab")
-            ) {
-                Icon(Icons.Filled.Edit, contentDescription = "New Chat")
             }
         }
     ) { innerPadding ->
@@ -591,7 +631,7 @@ private fun TelegramChatsListView(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Could not load chats", style = MaterialTheme.typography.titleMedium)
+                            Text("Could not load messages", style = MaterialTheme.typography.titleMedium)
                             Text(
                                 text = roomsState.message,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -605,6 +645,7 @@ private fun TelegramChatsListView(
                     val rooms = roomsState.data
                     val trimmedQuery = remember(searchQuery) { searchQuery.trim() }
                     val archivedCount = remember(rooms) { rooms.count { it.isArchived } }
+                    val requestRooms = remember(rooms) { rooms.filter { it.isArchived } }
 
                     val matchingRoomIdsFromMessages = remember(matchingMessages) {
                         matchingMessages.map { it.room.id }.toSet()
@@ -643,11 +684,11 @@ private fun TelegramChatsListView(
                             onQueryChange = onSearchQueryChanged,
                             placeholder = stringResource(R.string.search_chats_placeholder),
                             clearContentDescription = stringResource(R.string.search_chats_clear),
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                         )
                     }
 
-                    if (trimmedQuery.isEmpty() && stories.isNotEmpty()) {
+                    if (trimmedQuery.isEmpty()) {
                         StoriesStrip(
                             userProfile = userProfile,
                             stories = stories,
@@ -659,47 +700,13 @@ private fun TelegramChatsListView(
                         )
                     }
 
-                    if (trimmedQuery.isEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = "Messages",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                )
-                                Icon(
-                                    imageVector = Icons.Filled.NotificationsOff,
-                                    contentDescription = "Muted",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            Text(
-                                text = "Requests",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color(0xFF0095F6),
-                                modifier = Modifier
-                                    .clickable { /* Handle requests */ }
-                                    .testTag("requests_link")
-                            )
-                        }
-                    }
-
                     if (trimmedQuery.isEmpty() && rooms.isNotEmpty()) {
                         val visibleFolders = remember(archivedCount) {
                             if (archivedCount > 0) ChatFolderFilter.entries
                             else ChatFolderFilter.entries.filterNot { it == ChatFolderFilter.ARCHIVED }
                         }
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -708,16 +715,69 @@ private fun TelegramChatsListView(
                                 val label = if (folder == ChatFolderFilter.ARCHIVED) {
                                     "Archived ($archivedCount)"
                                 } else folder.label
-                                FilterChip(
+                                Surface(
                                     selected = selected,
                                     onClick = { selectedFolder = folder },
-                                    label = { Text(text = label, style = MaterialTheme.typography.labelLarge) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        selectedLabelColor = MaterialTheme.colorScheme.primary
-                                    ),
-                                    shape = RoundedCornerShape(20.dp),
-                                    modifier = Modifier.testTag(folder.tag)
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    contentColor = if (selected) {
+                                        MaterialTheme.colorScheme.surface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag(folder.tag)
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (trimmedQuery.isEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Messages",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            TextButton(
+                                onClick = { showRequestsSheet = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("requests_link")
+                            ) {
+                                Text(
+                                    text = if (requestRooms.isNotEmpty()) {
+                                        "Requests (${requestRooms.size})"
+                                    } else {
+                                        "Requests"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = InstagramBlue
                                 )
                             }
                         }
@@ -743,21 +803,21 @@ private fun TelegramChatsListView(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text("No chats in ${selectedFolder.label}", style = MaterialTheme.typography.titleMedium)
+                                Text("No messages in ${selectedFolder.label}", style = MaterialTheme.typography.titleMedium)
                                 OutlinedButton(onClick = { selectedFolder = ChatFolderFilter.ALL }) {
-                                    Text("Show All Chats")
+                                    Text("Show Primary")
                                 }
                             }
                         }
                     } else {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = 96.dp)
+                            contentPadding = PaddingValues(top = 2.dp, bottom = 32.dp)
                         ) {
                             if (trimmedQuery.isEmpty()) {
                                 items(folderFilteredRooms, key = { it.id }) { room ->
                                     val roomTypingList = roomTypingMap[room.id].orEmpty()
-                                    TelegramChatRow(
+                                    InstagramDmChatRow(
                                         room = room,
                                         isSelected = room.id == selectedRoomId,
                                         searchQuery = "",
@@ -769,10 +829,6 @@ private fun TelegramChatsListView(
                                         onStartVoiceCall = { onStartVoiceCall(room) },
                                         onDelete = { onDeleteRoom(room) }
                                     )
-                                    HorizontalDivider(
-                                        color = telegram.divider,
-                                        modifier = Modifier.padding(start = 82.dp)
-                                    )
                                 }
                             } else {
                                 if (folderFilteredRooms.isNotEmpty()) {
@@ -780,7 +836,7 @@ private fun TelegramChatsListView(
                                         Text(
                                             text = "${stringResource(R.string.search_results_conversations)} (${folderFilteredRooms.size})",
                                             style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier
                                                 .padding(horizontal = 16.dp, vertical = 6.dp)
                                                 .testTag("search_conversations_header")
@@ -788,7 +844,7 @@ private fun TelegramChatsListView(
                                     }
                                     items(folderFilteredRooms, key = { "room_${it.id}" }) { room ->
                                         val roomTypingList = roomTypingMap[room.id].orEmpty()
-                                        TelegramChatRow(
+                                        InstagramDmChatRow(
                                             room = room,
                                             isSelected = room.id == selectedRoomId,
                                             searchQuery = trimmedQuery,
@@ -799,10 +855,6 @@ private fun TelegramChatsListView(
                                             onToggleMute = { onToggleMuteRoom(room.id) },
                                             onStartVoiceCall = { onStartVoiceCall(room) },
                                             onDelete = { onDeleteRoom(room) }
-                                        )
-                                        HorizontalDivider(
-                                            color = telegram.divider,
-                                            modifier = Modifier.padding(start = 82.dp)
                                         )
                                     }
                                 }
@@ -849,6 +901,100 @@ private fun TelegramChatsListView(
         }
     }
 
+    if (showRequestsSheet) {
+        val archivedRequests = ((roomsState as? UiState.Success)?.data.orEmpty()).filter { it.isArchived }
+        ModalBottomSheet(
+            onDismissRequest = { showRequestsSheet = false },
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp)
+                    .testTag("message_requests_sheet"),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Message requests",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                if (archivedRequests.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ChatBubbleOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Text(
+                            text = "No message requests",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                        Text(
+                            text = "Messages from people you don't follow or archived threads appear here.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else {
+                    archivedRequests.forEach { requestRoom ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    showRequestsSheet = false
+                                    onOpenRoom(requestRoom.id)
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            TelegramAvatarCircle(
+                                title = requestRoom.title,
+                                seedKey = requestRoom.id,
+                                chatKind = requestRoom.chatKind,
+                                avatarKey = requestRoom.avatarKey,
+                                isOnline = requestRoom.isOnline,
+                                size = 46.dp
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = requestRoom.title,
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = requestRoom.lastMessageText.ifBlank { "Tap to view request" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            TextButton(
+                                onClick = { onToggleArchiveRoom(requestRoom.id) }
+                            ) {
+                                Text("Accept", color = InstagramBlue)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (showCreateDialog) {
         TelegramCreateChatDialog(
             isBusy = isBusy,
@@ -885,7 +1031,7 @@ private fun TelegramChatsListView(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TelegramChatRow(
+private fun InstagramDmChatRow(
     room: ChatRoom,
     isSelected: Boolean,
     searchQuery: String,
@@ -906,180 +1052,175 @@ private fun TelegramChatRow(
         modifier = Modifier
             .fillMaxWidth()
             .background(
-                if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
                 else MaterialTheme.colorScheme.surface
             )
             .minimumInteractiveComponentSize()
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = { showMenu = true },
-                onLongClickLabel = "Chat options"
+                onLongClickLabel = "Message options"
             )
             .testTag("room_card_${room.id}")
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TelegramAvatarCircle(
-                title = room.title,
-                seedKey = room.id,
-                chatKind = room.chatKind,
-                avatarKey = room.avatarKey,
-                isOnline = room.isOnline,
-                size = 54.dp
-            )
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            val showUnreadRing = room.unreadCount > 0 && room.chatKind == ChatKind.DIRECT
+            Box(
+                modifier = if (showUnreadRing) {
+                    Modifier
+                        .size(62.dp)
+                        .border(2.dp, Brush.linearGradient(InstagramStoryGradient), CircleShape)
+                        .padding(3.dp)
+                } else {
+                    Modifier.size(56.dp)
+                },
+                contentAlignment = Alignment.Center
+            ) {
+                TelegramAvatarCircle(
+                    title = room.title,
+                    seedKey = room.id,
+                    chatKind = room.chatKind,
+                    avatarKey = room.avatarKey,
+                    isOnline = room.isOnline,
+                    size = 56.dp
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        when (room.chatKind) {
-                            ChatKind.GROUP -> Icon(Icons.Filled.Group, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                            ChatKind.CHANNEL -> Icon(Icons.Filled.Campaign, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                            else -> Unit
-                        }
-                        Text(
-                            text = buildHighlightedText(
-                                text = room.title,
-                                query = searchQuery,
-                                highlightBackground = highlightBg,
-                                highlightTextColor = highlightFg
-                            ),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                    Text(
+                        text = buildHighlightedText(
+                            text = room.title,
+                            query = searchQuery,
+                            highlightBackground = highlightBg,
+                            highlightTextColor = highlightFg
+                        ),
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontWeight = if (room.unreadCount > 0) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (room.isPinned) {
+                        Icon(
+                            imageVector = Icons.Filled.PushPin,
+                            contentDescription = "Pinned",
+                            tint = telegram.pinnedTint,
+                            modifier = Modifier.size(13.dp)
                         )
-                        if (room.isMuted) {
-                            Icon(
-                                imageVector = Icons.Filled.NotificationsOff,
-                                contentDescription = "Muted",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (room.unreadCount > 0) {
-                            Surface(
-                                color = Color(0xFF0095F6),
-                                shape = CircleShape,
-                                modifier = Modifier.size(20.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = room.unreadCount.toString(),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = Color.White
-                                    )
-                                }
-                            }
-                        } else {
-                            IconButton(
-                                onClick = onClick,
-                                modifier = Modifier.size(36.dp).testTag("chat_camera_shortcut_${room.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.CameraAlt,
-                                    contentDescription = "Quick camera",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
+                    if (room.isMuted) {
+                        Icon(
+                            imageVector = Icons.Filled.NotificationsOff,
+                            contentDescription = "Muted",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(13.dp)
+                        )
                     }
                 }
 
-                Spacer(Modifier.height(3.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (roomTypingList.isNotEmpty()) {
-                        val firstTyper = roomTypingList[0].displayName
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = "$firstTyper is typing",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                color = Color(0xFF0095F6),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            TypingMiniDots(color = Color(0xFF0095F6))
-                        }
-                    } else {
-                        val cleanSearch = searchQuery.trim()
-                        val matchingMember = if (cleanSearch.isNotEmpty() &&
-                            !room.title.contains(cleanSearch, ignoreCase = true) &&
-                            !room.lastMessageText.contains(cleanSearch, ignoreCase = true)
-                        ) {
-                            room.memberNames.firstOrNull { it.contains(cleanSearch, ignoreCase = true) }
-                                ?: room.adminNames.firstOrNull { it.contains(cleanSearch, ignoreCase = true) }
-                        } else null
-
-                        val previewText = when {
-                            matchingMember != null -> "Member: $matchingMember"
-                            room.lastMessageSenderName.isNotBlank() && room.lastMessageText.isNotBlank() ->
-                                "${room.lastMessageSenderName}: ${room.lastMessageText}"
-                            room.lastMessageText.isNotBlank() -> room.lastMessageText
-                            room.topic.isNotBlank() -> room.topic
-                            else -> room.chatKind.label
-                        }
-                        Text(
-                            text = buildHighlightedText(
-                                text = previewText,
-                                query = searchQuery,
-                                highlightBackground = highlightBg,
-                                highlightTextColor = highlightFg
-                            ),
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontWeight = if (room.unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal
-                            ),
-                            color = if (room.unreadCount > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
+                if (roomTypingList.isNotEmpty()) {
+                    val firstTyper = roomTypingList[0].displayName
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        if (room.unreadCount > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF0095F6))
-                            )
-                        } else if (room.isPinned) {
-                            Icon(Icons.Filled.PushPin, contentDescription = "Pinned", tint = telegram.pinnedTint, modifier = Modifier.size(16.dp))
-                        }
-                        Icon(
-                            imageVector = Icons.Outlined.PhotoCamera,
-                            contentDescription = "Camera",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                            modifier = Modifier.size(20.dp)
+                        Text(
+                            text = "$firstTyper is typing",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = InstagramBlue,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        TypingMiniDots(color = InstagramBlue)
                     }
+                } else {
+                    val cleanSearch = searchQuery.trim()
+                    val matchingMember = if (cleanSearch.isNotEmpty() &&
+                        !room.title.contains(cleanSearch, ignoreCase = true) &&
+                        !room.lastMessageText.contains(cleanSearch, ignoreCase = true)
+                    ) {
+                        room.memberNames.firstOrNull { it.contains(cleanSearch, ignoreCase = true) }
+                            ?: room.adminNames.firstOrNull { it.contains(cleanSearch, ignoreCase = true) }
+                    } else null
+
+                    val previewBase = when {
+                        matchingMember != null -> "Member: $matchingMember"
+                        room.lastMessageSenderName.isNotBlank() && room.lastMessageText.isNotBlank() ->
+                            "${room.lastMessageSenderName}: ${room.lastMessageText}"
+                        room.lastMessageText.isNotBlank() -> room.lastMessageText
+                        room.topic.isNotBlank() -> room.topic
+                        else -> "Sent a message"
+                    }
+                    val timeSuffix = if (room.lastMessageAtMillis > 0L) {
+                        " · ${formatRelativeThreadTime(room.lastMessageAtMillis)}"
+                    } else {
+                        ""
+                    }
+                    Text(
+                        text = buildHighlightedText(
+                            text = "$previewBase$timeSuffix",
+                            query = searchQuery,
+                            highlightBackground = highlightBg,
+                            highlightTextColor = highlightFg
+                        ),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = if (room.unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal
+                        ),
+                        color = if (room.unreadCount > 0) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Spacer(Modifier.width(8.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (room.unreadCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(InstagramBlue)
+                    )
+                }
+                IconButton(
+                    onClick = onClick,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("chat_camera_shortcut_${room.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.PhotoCamera,
+                        contentDescription = "Open camera reply",
+                        tint = if (room.unreadCount > 0) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
             }
         }
@@ -1093,24 +1234,24 @@ private fun TelegramChatRow(
                 )
             }
             DropdownMenuItem(
-                text = { Text(if (room.isPinned) "Unpin Chat" else "Pin to Top") },
+                text = { Text(if (room.isPinned) "Unpin" else "Pin to Top") },
                 leadingIcon = { Icon(Icons.Filled.PushPin, contentDescription = null) },
                 onClick = { showMenu = false; onTogglePin() }
             )
             DropdownMenuItem(
-                text = { Text(if (room.isMuted) "Unmute" else "Mute") },
+                text = { Text(if (room.isMuted) "Unmute messages" else "Mute messages") },
                 leadingIcon = { Icon(Icons.Filled.NotificationsOff, contentDescription = null) },
                 onClick = { showMenu = false; onToggleMute() }
             )
             DropdownMenuItem(
-                text = { Text(if (room.isArchived) "Unarchive" else "Archive") },
+                text = { Text(if (room.isArchived) "Move to Primary" else "Move to Requests / Archive") },
                 leadingIcon = {
                     Icon(if (room.isArchived) Icons.Filled.Unarchive else Icons.Filled.Archive, contentDescription = null)
                 },
                 onClick = { showMenu = false; onToggleArchive() }
             )
             DropdownMenuItem(
-                text = { Text("Delete Chat") },
+                text = { Text("Delete chat") },
                 leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null) },
                 onClick = { showMenu = false; onDelete() }
             )
@@ -1127,25 +1268,27 @@ private fun EmptyEsosaChatsState(onCreateClick: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
-                modifier = Modifier.size(72.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+                modifier = Modifier.size(72.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Filled.Forum, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
+                Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(34.dp))
             }
-            Text("No chats yet", style = MaterialTheme.typography.titleLarge)
+            Text("No messages yet", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
             Text(
-                text = "Tap the compose button to start a new chat or group with friends on Esosa.",
+                text = "Tap the compose icon to start a direct message or group chat.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
             Button(
                 onClick = onCreateClick,
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = InstagramBlue, contentColor = Color.White),
                 modifier = Modifier.padding(top = 6.dp).testTag("empty_create_room_button")
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("New Chat")
+                Text("New Message")
             }
         }
     }

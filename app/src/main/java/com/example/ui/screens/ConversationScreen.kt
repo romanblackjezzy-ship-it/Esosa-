@@ -35,7 +35,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Archive
-import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Info
@@ -44,10 +43,12 @@ import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -440,12 +441,15 @@ fun ConversationScreen(
     val subtitleText = when {
         typingUsers.isNotEmpty() -> "$typingLabel…"
         room == null -> ""
-        room.isBlocked -> "Blocked contact"
+        room.isBlocked -> "Blocked account"
         room.chatKind == ChatKind.SAVED -> stringResource(R.string.esosa_saved_messages_subtitle)
         room.chatKind == ChatKind.CHANNEL ->
-            "${room.subscriberCount} subscribers • ${if (room.isPublic) "Public Channel" else "Private Channel"}"
-        room.onlineStatusText.isNotBlank() -> room.onlineStatusText
-        room.chatKind == ChatKind.DIRECT -> "last seen recently"
+            "${room.subscriberCount} members • Broadcast channel"
+        room.isOnline -> "Active now"
+        room.onlineStatusText.isNotBlank() && !room.onlineStatusText.contains("last seen", ignoreCase = true) ->
+            room.onlineStatusText
+        room.chatKind == ChatKind.DIRECT ->
+            room.handle.takeIf { it.isNotBlank() }?.let { if (it.startsWith("@")) it else "@$it" } ?: "Active recently"
         else -> "${room.memberCount} member${if (room.memberCount == 1) "" else "s"}"
     }
 
@@ -460,173 +464,176 @@ fun ConversationScreen(
             .testTag("conversation_screen"),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    if (showBackButton) {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier.minimumInteractiveComponentSize().testTag("room_back_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back to chats",
-                                tint = telegram.onTopBar
-                            )
-                        }
-                    }
-                },
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(enabled = room != null, onClick = onOpenInfo)
-                            .padding(vertical = 4.dp)
-                            .testTag("room_header_info_trigger")
-                    ) {
-                        if (room != null) {
-                            TelegramAvatarCircle(
-                                title = room.title,
-                                seedKey = room.id,
-                                chatKind = room.chatKind,
-                                avatarKey = room.avatarKey,
-                                isOnline = room.isOnline,
-                                size = 38.dp
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            Column(modifier = Modifier.background(telegram.topBarContainer)) {
+                TopAppBar(
+                    navigationIcon = {
+                        if (showBackButton) {
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("room_back_button")
                             ) {
-                                Text(
-                                    text = room?.title ?: "Chat",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = telegram.onTopBar,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back to chats",
+                                    tint = telegram.onTopBar
                                 )
-                                if (room?.isMuted == true) {
-                                    Icon(
-                                        imageVector = Icons.Filled.NotificationsOff,
-                                        contentDescription = "Muted",
-                                        tint = telegram.onTopBarMuted,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
                             }
-                            if (subtitleText.isNotBlank()) {
+                        }
+                    },
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(enabled = room != null, onClick = onOpenInfo)
+                                .padding(vertical = 4.dp)
+                                .testTag("room_header_info_trigger")
+                        ) {
+                            if (room != null) {
+                                TelegramAvatarCircle(
+                                    title = room.title,
+                                    seedKey = room.id,
+                                    chatKind = room.chatKind,
+                                    avatarKey = room.avatarKey,
+                                    isOnline = room.isOnline,
+                                    size = 36.dp
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Text(
-                                        text = subtitleText,
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            fontWeight = if (typingUsers.isNotEmpty()) FontWeight.SemiBold else FontWeight.Normal
-                                        ),
-                                        color = if (typingUsers.isNotEmpty()) MaterialTheme.colorScheme.primary else telegram.onTopBarMuted,
+                                        text = room?.title ?: "Chat",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = telegram.onTopBar,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (typingUsers.isNotEmpty()) {
-                                        TypingMiniDots(color = MaterialTheme.colorScheme.primary)
+                                    if (room?.isMuted == true) {
+                                        Icon(
+                                            imageVector = Icons.Filled.NotificationsOff,
+                                            contentDescription = "Muted",
+                                            tint = telegram.onTopBarMuted,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                                if (subtitleText.isNotBlank()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = subtitleText,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontWeight = if (typingUsers.isNotEmpty()) FontWeight.SemiBold else FontWeight.Normal
+                                            ),
+                                            color = if (typingUsers.isNotEmpty()) MaterialTheme.colorScheme.primary else telegram.onTopBarMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (typingUsers.isNotEmpty()) {
+                                            TypingMiniDots(color = MaterialTheme.colorScheme.primary)
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                },
-                actions = {
-                    if (room != null) {
-                        if (room.chatKind == ChatKind.DIRECT || room.chatKind == ChatKind.GROUP) {
+                    },
+                    actions = {
+                        if (room != null) {
+                            if (room.chatKind == ChatKind.DIRECT || room.chatKind == ChatKind.GROUP) {
+                                IconButton(
+                                    onClick = { onStartCall(CallType.VOICE) },
+                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("room_voice_call_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Call,
+                                        contentDescription = "Voice Call",
+                                        tint = telegram.onTopBar
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onStartCall(CallType.VIDEO) },
+                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("room_video_call_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Videocam,
+                                        contentDescription = "Video Call",
+                                        tint = telegram.onTopBar
+                                    )
+                                }
+                            }
                             IconButton(
-                                onClick = { onStartCall(CallType.VOICE) },
-                                modifier = Modifier.minimumInteractiveComponentSize().testTag("room_voice_call_button")
+                                onClick = {
+                                    showInChatSearch = !showInChatSearch
+                                    if (!showInChatSearch) inChatQuery = ""
+                                },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("room_search_toggle_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Call,
-                                    contentDescription = "Voice Call",
+                                    imageVector = Icons.Filled.Search,
+                                    contentDescription = "Search in chat",
                                     tint = telegram.onTopBar
                                 )
                             }
-                            IconButton(
-                                onClick = { onStartCall(CallType.VIDEO) },
-                                modifier = Modifier.minimumInteractiveComponentSize().testTag("room_video_call_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Videocam,
-                                    contentDescription = "Video Call",
-                                    tint = telegram.onTopBar
-                                )
+                            Box {
+                                IconButton(
+                                    onClick = { menuExpanded = true },
+                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("room_menu_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.MoreVert,
+                                        contentDescription = "Chat options",
+                                        tint = telegram.onTopBar
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = menuExpanded,
+                                    onDismissRequest = { menuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Chat Info & Settings") },
+                                        leadingIcon = { Icon(Icons.Filled.Info, contentDescription = null) },
+                                        onClick = { menuExpanded = false; onOpenInfo() }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (room.isPinned) "Unpin Chat" else "Pin to Top") },
+                                        leadingIcon = { Icon(Icons.Filled.PushPin, contentDescription = null) },
+                                        onClick = { menuExpanded = false; onTogglePin() }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (room.isMuted) "Unmute Notifications" else "Mute Notifications") },
+                                        leadingIcon = { Icon(Icons.Filled.NotificationsOff, contentDescription = null) },
+                                        onClick = { menuExpanded = false; onToggleMute() }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (room.isArchived) "Unarchive Chat" else "Archive Chat") },
+                                        leadingIcon = { Icon(Icons.Filled.Archive, contentDescription = null) },
+                                        onClick = { menuExpanded = false; onToggleArchive() }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Delete Chat") },
+                                        leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null) },
+                                        onClick = { menuExpanded = false; onDeleteRoom() }
+                                    )
+                                }
                             }
                         }
-                        IconButton(
-                            onClick = {
-                                showInChatSearch = !showInChatSearch
-                                if (!showInChatSearch) inChatQuery = ""
-                            },
-                            modifier = Modifier.minimumInteractiveComponentSize().testTag("room_search_toggle_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = "Search in chat",
-                                tint = telegram.onTopBar
-                            )
-                        }
-                        Box {
-                            IconButton(
-                                onClick = { menuExpanded = true },
-                                modifier = Modifier.minimumInteractiveComponentSize().testTag("room_menu_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.MoreVert,
-                                    contentDescription = "Chat options",
-                                    tint = telegram.onTopBar
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = menuExpanded,
-                                onDismissRequest = { menuExpanded = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Chat Info & Settings") },
-                                    leadingIcon = { Icon(Icons.Filled.Info, contentDescription = null) },
-                                    onClick = { menuExpanded = false; onOpenInfo() }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (room.isPinned) "Unpin Chat" else "Pin to Top") },
-                                    leadingIcon = { Icon(Icons.Filled.PushPin, contentDescription = null) },
-                                    onClick = { menuExpanded = false; onTogglePin() }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (room.isMuted) "Unmute Notifications" else "Mute Notifications") },
-                                    leadingIcon = { Icon(Icons.Filled.NotificationsOff, contentDescription = null) },
-                                    onClick = { menuExpanded = false; onToggleMute() }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (room.isArchived) "Unarchive Chat" else "Archive Chat") },
-                                    leadingIcon = { Icon(Icons.Filled.Archive, contentDescription = null) },
-                                    onClick = { menuExpanded = false; onToggleArchive() }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Delete Chat") },
-                                    leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null) },
-                                    onClick = { menuExpanded = false; onDeleteRoom() }
-                                )
-                            }
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = telegram.topBarContainer,
-                    titleContentColor = telegram.onTopBar,
-                    navigationIconContentColor = telegram.onTopBar,
-                    actionIconContentColor = telegram.onTopBar
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = telegram.topBarContainer,
+                        titleContentColor = telegram.onTopBar,
+                        navigationIconContentColor = telegram.onTopBar,
+                        actionIconContentColor = telegram.onTopBar
+                    )
                 )
-            )
+                HorizontalDivider(thickness = 0.5.dp, color = telegram.divider)
+            }
         }
     ) { innerPadding ->
         TelegramWallpaperBackground(
@@ -842,7 +849,8 @@ fun ConversationScreen(
                                         }
                                     } else {
                                         val isChannel = room?.chatKind == ChatKind.CHANNEL
-                                        val showAvatarSlot = room?.chatKind == ChatKind.GROUP || isChannel
+                                        val isGroupOrChannel = room?.chatKind == ChatKind.GROUP || isChannel
+                                        val showAvatarSlot = room?.chatKind != ChatKind.SAVED
                                         LazyColumn(
                                             state = listState,
                                             modifier = Modifier
@@ -938,7 +946,7 @@ fun ConversationScreen(
                                                         isChannelPost = isChannel,
                                                         commentCount = postComments.size,
                                                         searchHighlight = inChatQuery,
-                                                        showSenderHeader = showAvatarSlot && msg.senderId != currentUserId,
+                                                        showSenderHeader = isGroupOrChannel && msg.senderId != currentUserId,
                                                         showSenderAvatarSlot = showAvatarSlot,
                                                         bubbleMaxWidth = if (isChannel) channelBubbleMaxWidth else bubbleMaxWidth,
                                                         isHighlighted = highlightedMessageId == msg.id,

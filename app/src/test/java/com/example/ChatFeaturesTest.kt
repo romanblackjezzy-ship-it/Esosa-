@@ -603,4 +603,52 @@ class ChatFeaturesTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Microphone muted").assertIsDisplayed()
     }
+
+    @Test
+    fun `instagram inbox renders Notes strip, Messages and interactive Requests without Telegram FAB`() {
+        val dmRoom = ChatRoom(
+            id = "dm_maya",
+            title = "maya.studio",
+            chatKind = ChatKind.DIRECT,
+            roomCode = "MAYA99",
+            lastMessageText = "Sent you the lookbook",
+            unreadCount = 2,
+            lastMessageAtMillis = System.currentTimeMillis()
+        )
+        composeTestRule.setContent {
+            EsosaTheme {
+                MessagesScreen(
+                    currentUserId = "local_me",
+                    roomsState = UiState.Success(listOf(dmRoom)),
+                    selectedRoomId = null,
+                    activeRoom = null,
+                    activeMessagesState = UiState.Success(emptyList()),
+                    userProfile = com.example.data.model.UserProfile(
+                        id = "local_me",
+                        username = "alex_mercer",
+                        displayName = "Alex Mercer"
+                    ),
+                    actionError = null,
+                    isBusy = false,
+                    onOpenRoom = {},
+                    onCreateRoom = { _, _, _ -> },
+                    onSendMessage = { _, _ -> },
+                    onDeleteMessage = { _, _ -> },
+                    onDeleteRoom = {},
+                    onClearError = {}
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("alex_mercer").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("top_bar_new_chat_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("create_room_fab").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("stories_strip").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Your note").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Messages").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("requests_link").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("message_requests_sheet").assertIsDisplayed()
+    }
 }

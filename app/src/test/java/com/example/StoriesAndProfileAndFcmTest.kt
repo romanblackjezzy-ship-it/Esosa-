@@ -687,4 +687,48 @@ class StoriesAndProfileAndFcmTest {
         composeTestRule.onNodeWithText("Film photography & travel notes").assertIsDisplayed()
         composeTestRule.onNodeWithTag("profile_follow_button").assertIsDisplayed()
     }
+
+    @Test
+    fun `clicking Message button on another user profile invokes onMessageUser for direct inbox navigation`() {
+        val viewerUid = "user_b_uid"
+        val userAProfile = PublicUserProfile(
+            userId = "user_a_uid",
+            displayName = "Alice Creator",
+            username = "alice_studio",
+            bio = "Film photography"
+        )
+        val messagedTargets = mutableListOf<Pair<String, String>>()
+
+        composeTestRule.setContent {
+            EsosaTheme {
+                InstagramProfileScreen(
+                    currentUid = viewerUid,
+                    userProfile = UserProfile(
+                        id = viewerUid,
+                        userId = viewerUid,
+                        displayName = "Bob Viewer",
+                        username = "bob_viewer"
+                    ),
+                    postsState = UiState.Success(emptyList()),
+                    savedPostIds = emptySet(),
+                    followEdges = emptyList(),
+                    viewingUsername = "alice_studio",
+                    viewedPublicProfile = userAProfile,
+                    onMessageUser = { uid, handle -> messagedTargets += uid to handle },
+                    onOpenCreate = {},
+                    onSelectPost = {},
+                    onOpenMessages = {},
+                    onOpenCalls = {},
+                    onOpenSettings = {},
+                    onUpdateLocalProfile = { _, _, _ -> },
+                    onUpdateProfilePhoto = { _, _ -> },
+                    onSignOut = {}
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("profile_message_button").assertIsDisplayed().performClick()
+        assertEquals(listOf("user_a_uid" to "alice_studio"), messagedTargets)
+    }
 }

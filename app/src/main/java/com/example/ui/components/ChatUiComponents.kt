@@ -262,57 +262,23 @@ fun TelegramWallpaperBackground(
     content: @Composable BoxScope.() -> Unit
 ) {
     val telegram = MaterialTheme.telegramColors
-    val (canvasColor, rawPatternTint) = wallpaperCanvasAndPattern(wallpaper, telegram.isDark)
-    val hasPattern = rawPatternTint != Color.Transparent
-    val patternColor = rawPatternTint.copy(alpha = if (telegram.isDark) 0.44f else 0.56f)
+    val (canvasColor, accentTint) = wallpaperCanvasAndPattern(wallpaper, telegram.isDark)
+    val backgroundBrush = if (wallpaper == ChatWallpaper.CLASSIC) {
+        null
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                canvasColor,
+                accentTint.copy(alpha = if (telegram.isDark) 0.25f else 0.18f),
+                canvasColor
+            )
+        )
+    }
     Box(
         modifier = modifier
-            .background(canvasColor)
             .then(
-                if (hasPattern) {
-                    Modifier.drawBehind {
-                        val step = 52.dp.toPx()
-                        val cols = (size.width / step).toInt() + 2
-                        val rows = (size.height / step).toInt() + 2
-                        val stroke = Stroke(width = 1.2.dp.toPx())
-                        for (r in 0..rows) {
-                            val y = r * step
-                            val xShift = if (r % 2 == 0) 0f else step * 0.5f
-                            for (c in 0..cols) {
-                                val x = c * step + xShift
-                                val glyph = (r * 3 + c) % 4
-                                when (glyph) {
-                                    0 -> drawCircle(
-                                        color = patternColor,
-                                        radius = 5.dp.toPx(),
-                                        center = Offset(x, y),
-                                        style = stroke
-                                    )
-                                    1 -> drawCircle(
-                                        color = patternColor,
-                                        radius = 2.dp.toPx(),
-                                        center = Offset(x + 6.dp.toPx(), y - 4.dp.toPx())
-                                    )
-                                    2 -> drawLine(
-                                        color = patternColor,
-                                        start = Offset(x - 4.dp.toPx(), y + 4.dp.toPx()),
-                                        end = Offset(x + 4.dp.toPx(), y - 4.dp.toPx()),
-                                        strokeWidth = 1.2.dp.toPx()
-                                    )
-                                    else -> drawArc(
-                                        color = patternColor,
-                                        startAngle = 15f,
-                                        sweepAngle = 150f,
-                                        useCenter = false,
-                                        topLeft = Offset(x - 6.dp.toPx(), y - 6.dp.toPx()),
-                                        size = androidx.compose.ui.geometry.Size(12.dp.toPx(), 12.dp.toPx()),
-                                        style = stroke
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } else Modifier
+                if (backgroundBrush != null) Modifier.background(backgroundBrush)
+                else Modifier.background(telegram.chatCanvas)
             ),
         content = content
     )
@@ -455,24 +421,18 @@ fun DateSeparatorChip(
     label: String,
     modifier: Modifier = Modifier
 ) {
-    val telegram = MaterialTheme.telegramColors
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        Surface(
-            color = telegram.datePillContainer,
-            shape = RoundedCornerShape(14.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = telegram.onDatePill,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-            )
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+        )
     }
 }
 
@@ -724,12 +684,12 @@ fun RoomsLoadingSkeleton(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(52.dp)
+                        .size(56.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = shimmerAlpha))
                 )
@@ -740,24 +700,20 @@ fun RoomsLoadingSkeleton(
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(if (index % 2 == 0) 0.52f else 0.68f)
-                            .height(15.dp)
-                            .clip(RoundedCornerShape(6.dp))
+                            .fillMaxWidth(if (index % 2 == 0) 0.48f else 0.62f)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(7.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = shimmerAlpha))
                     )
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.86f)
+                            .fillMaxWidth(0.78f)
                             .height(12.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = shimmerAlpha))
                     )
                 }
             }
-            HorizontalDivider(
-                color = telegram.divider,
-                modifier = Modifier.padding(start = 82.dp)
-            )
         }
     }
 }

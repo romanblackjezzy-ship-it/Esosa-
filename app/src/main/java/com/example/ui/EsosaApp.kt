@@ -952,30 +952,10 @@ private fun EsosaSocialShell(
                                 viewedPublicProfile = viewedPublicProfile,
                                 onBack = { viewingProfileHandle = null },
                                 onToggleFollow = { uid, username -> socialViewModel.toggleFollow(uid, username) },
-                                onMessageUser = { targetUid, targetUserHandle ->
+                                onMessageUser = { _, _ ->
                                     viewingProfileHandle = null
-                                    val cleanTarget = targetUserHandle.trim().removePrefix("@")
-                                    val existingRoom = allRooms.firstOrNull { room ->
-                                        room.chatKind == com.example.data.model.ChatKind.DIRECT &&
-                                            (room.title.trim().removePrefix("@").equals(cleanTarget, ignoreCase = true) ||
-                                             room.handle.trim().removePrefix("@").equals(cleanTarget, ignoreCase = true) ||
-                                             room.memberNames.any { it.trim().removePrefix("@").equals(cleanTarget, ignoreCase = true) })
-                                    }
-                                    if (existingRoom != null) {
-                                        roomsViewModel.openRoom(existingRoom.id)
-                                        secondaryRoute = EsosaSecondaryRoute.MESSAGES
-                                    } else {
-                                        roomsViewModel.createRoom(
-                                            title = cleanTarget,
-                                            topic = "",
-                                            chatKind = com.example.data.model.ChatKind.DIRECT,
-                                            initialMembers = listOf(cleanTarget),
-                                            selectOnCreate = true
-                                        ) { createdRoomId ->
-                                            roomsViewModel.openRoom(createdRoomId)
-                                            secondaryRoute = EsosaSecondaryRoute.MESSAGES
-                                        }
-                                    }
+                                    roomsViewModel.openRoom(null)
+                                    secondaryRoute = EsosaSecondaryRoute.MESSAGES
                                 },
                                 onOpenCreate = {
                                     viewingProfileHandle = null
@@ -985,6 +965,7 @@ private fun EsosaSocialShell(
                                 onSelectPost = { activeDetailPost = it },
                                 onOpenMessages = {
                                     viewingProfileHandle = null
+                                    roomsViewModel.openRoom(null)
                                     secondaryRoute = EsosaSecondaryRoute.MESSAGES
                                 },
                                 onOpenCalls = {
@@ -1001,14 +982,7 @@ private fun EsosaSocialShell(
                                 modifier = Modifier.weight(1f)
                             )
                         } else when (secondaryRoute) {
-                            EsosaSecondaryRoute.MESSAGES -> Column(modifier = Modifier.weight(1f)) {
-                                if (selectedRoomId == null) {
-                                    SecondaryOverlayHeader(
-                                        title = "Messages",
-                                        onBack = { secondaryRoute = null }
-                                    )
-                                }
-                                MessagesScreen(
+                            EsosaSecondaryRoute.MESSAGES -> MessagesScreen(
                                     currentUserId = roomsViewModel.currentUserId,
                                     roomsState = roomsState,
                                     selectedRoomId = selectedRoomId,
@@ -1104,9 +1078,9 @@ private fun EsosaSocialShell(
                                     onDeleteRoom = { room -> roomsViewModel.deleteRoom(room) },
                                     onClearError = { roomsViewModel.clearActionError() },
                                     onUsernameClick = navigateToProfile,
+                                    onBack = { secondaryRoute = null },
                                     modifier = Modifier.weight(1f)
                                 )
-                            }
 
                             EsosaSecondaryRoute.CALLS -> Column(modifier = Modifier.weight(1f)) {
                                 SecondaryOverlayHeader(
@@ -1215,7 +1189,10 @@ private fun EsosaSocialShell(
                                         activeTopicFilter = SocialTopicSelection.Hashtag(tag)
                                     },
                                     onUsernameClick = navigateToProfile,
-                                    onOpenDirectMessages = { secondaryRoute = EsosaSecondaryRoute.MESSAGES },
+                                    onOpenDirectMessages = {
+                                        roomsViewModel.openRoom(null)
+                                        secondaryRoute = EsosaSecondaryRoute.MESSAGES
+                                    },
                                     onAddStoryClick = {
                                         createFormat = CreateFormat.STORY
                                         selectedTab = EsosaTab.CREATE
@@ -1364,7 +1341,10 @@ private fun EsosaSocialShell(
                                         selectedTab = EsosaTab.CREATE
                                     },
                                     onSelectPost = { activeDetailPost = it },
-                                    onOpenMessages = { secondaryRoute = EsosaSecondaryRoute.MESSAGES },
+                                    onOpenMessages = {
+                                        roomsViewModel.openRoom(null)
+                                        secondaryRoute = EsosaSecondaryRoute.MESSAGES
+                                    },
                                     onOpenCalls = { secondaryRoute = EsosaSecondaryRoute.CALLS },
                                     onOpenSettings = { secondaryRoute = EsosaSecondaryRoute.SETTINGS },
                                     onUpdateLocalProfile = handleProfileUpdate,
