@@ -674,6 +674,7 @@ private fun EsosaSocialShell(
     val hasMorePosts by socialViewModel.hasMorePosts.collectAsStateWithLifecycle()
     val socialBanner by socialViewModel.statusBanner.collectAsStateWithLifecycle()
     val postReports by socialViewModel.postReports.collectAsStateWithLifecycle()
+    val viewedPublicProfile by socialViewModel.viewedPublicProfile.collectAsStateWithLifecycle()
 
     LaunchedEffect(initialPostId, postsState) {
         if (!initialPostId.isNullOrBlank()) {
@@ -774,7 +775,7 @@ private fun EsosaSocialShell(
             email = fbUser?.email ?: userProfile.phoneOrEmail.takeIf { it.contains("@") }
         )
         val resolvedName = name.trim().ifBlank { loginFallback }
-        val resolvedUsername = if (userProfile.hasUpdatedUsername) {
+        val resolvedUsername = if (!userProfile.canChangeUsername()) {
             userProfile.username
         } else {
             username.trim().removePrefix("@").replace(" ", "_").ifBlank { userProfile.username }
@@ -913,6 +914,29 @@ private fun EsosaSocialShell(
                             }
                         }
 
+                        val viewedKnownAuthorUid = remember(viewingProfileHandle, postsState, socialStories) {
+                            val clean = viewingProfileHandle?.trim()?.removePrefix("@").orEmpty()
+                            if (clean.isBlank()) {
+                                null
+                            } else {
+                                val postAuthor = (postsState as? UiState.Success)?.data
+                                    ?.firstOrNull {
+                                        it.authorUsername.trim().removePrefix("@").equals(clean, ignoreCase = true)
+                                    }?.authorId
+                                val storyAuthor = socialStories
+                                    .firstOrNull {
+                                        it.authorUsername.trim().removePrefix("@").equals(clean, ignoreCase = true)
+                                    }?.authorId
+                                postAuthor ?: storyAuthor
+                            }
+                        }
+                        LaunchedEffect(viewingProfileHandle, viewedKnownAuthorUid) {
+                            socialViewModel.observeProfileForUser(
+                                handleOrName = viewingProfileHandle,
+                                knownUid = viewedKnownAuthorUid
+                            )
+                        }
+
                         if (viewingProfileHandle != null) {
                             val targetHandle = viewingProfileHandle.orEmpty()
                             InstagramProfileScreen(
@@ -925,6 +949,7 @@ private fun EsosaSocialShell(
                                 archivedStories = archivedStories,
                                 highlights = userHighlights,
                                 viewingUsername = targetHandle,
+                                viewedPublicProfile = viewedPublicProfile,
                                 onBack = { viewingProfileHandle = null },
                                 onToggleFollow = { uid, username -> socialViewModel.toggleFollow(uid, username) },
                                 onMessageUser = { targetUid, targetUserHandle ->

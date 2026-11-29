@@ -9,6 +9,7 @@ import com.example.data.model.MediaCropSpec
 import com.example.data.model.PostComment
 import com.example.data.model.PostFilter
 import com.example.data.model.PostReport
+import com.example.data.model.PublicUserProfile
 import com.example.data.model.SocialMediaType
 import com.example.data.model.SocialPost
 import com.example.data.model.SocialStory
@@ -53,6 +54,11 @@ class SocialRepository(
     fun observeSavedPostIds(uid: String): Flow<Set<String>> = socialService.observeSavedPostIds(uid)
 
     fun observeFollows(): Flow<List<UserFollowEdge>> = socialService.observeFollows()
+
+    fun observePublicUserProfile(
+        handleOrName: String,
+        knownUid: String? = null
+    ): Flow<PublicUserProfile?> = socialService.observePublicUserProfile(handleOrName, knownUid)
 
     suspend fun fetchLatestPosts(
         limitCount: Long = FirestoreSocialService.DEFAULT_POSTS_PAGE_SIZE

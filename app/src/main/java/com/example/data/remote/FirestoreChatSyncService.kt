@@ -89,22 +89,33 @@ open class FirestoreChatSyncService(
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
                 docRef.set(payload).await()
+                val cleanBio = localProfile.bio.trim().take(200)
                 if (cleanUsername.isNotBlank() && USERNAME_KEY_REGEX.matches(cleanUsername.lowercase())) {
                     runCatching {
                         val lower = cleanUsername.lowercase()
                         val claimRef = db.collection(USERNAMES_COLLECTION).document(lower)
                         val claimSnap = claimRef.get().await()
                         if (!claimSnap.exists() || claimSnap.getString("uid") == uid) {
-                            claimRef.set(
-                                mapOf(
-                                    "uid" to uid,
-                                    "username" to cleanUsername,
-                                    "displayName" to safeName,
-                                    "updatedAt" to FieldValue.serverTimestamp()
-                                )
-                            ).await()
+                            val claimPayload = linkedMapOf<String, Any>(
+                                "uid" to uid,
+                                "username" to cleanUsername,
+                                "displayName" to safeName,
+                                "bio" to cleanBio,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                            photoUrl?.takeIf { it.isNotBlank() }?.let { claimPayload["photoUrl"] = it }
+                            claimRef.set(claimPayload).await()
                         }
                     }
+                }
+                runCatching {
+                    syncPublicProfileSnapshot(
+                        uid = uid,
+                        displayName = safeName,
+                        username = cleanUsername,
+                        bio = cleanBio,
+                        photoUrl = photoUrl
+                    )
                 }
             } else {
                 val updates = linkedMapOf<String, Any>(
@@ -122,6 +133,13 @@ open class FirestoreChatSyncService(
                 if (updates.size > 1) {
                     docRef.update(updates).await()
                 }
+                val resolvedDisplayName = (updates["displayName"] as? String)
+                    ?: existingName?.takeIf { it.isNotBlank() }
+                    ?: safeName
+                val resolvedPhotoUrl = (updates["photoUrl"] as? String)
+                    ?: existing.getString("photoUrl")?.takeIf { it.isNotBlank() }
+                    ?: photoUrl
+                val resolvedBio = (existing.getString("bio") ?: localProfile.bio).trim().take(200)
                 val existingUsername = existing.getString("username").orEmpty().trim().removePrefix("@")
                 if (existingUsername.isNotBlank() && USERNAME_KEY_REGEX.matches(existingUsername.lowercase())) {
                     runCatching {
@@ -129,16 +147,41 @@ open class FirestoreChatSyncService(
                         val claimRef = db.collection(USERNAMES_COLLECTION).document(lower)
                         val claimSnap = claimRef.get().await()
                         if (!claimSnap.exists()) {
-                            claimRef.set(
-                                mapOf(
+                            val claimPayload = linkedMapOf<String, Any>(
+                                "uid" to uid,
+                                "username" to existingUsername,
+                                "displayName" to resolvedDisplayName,
+                                "bio" to resolvedBio,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                            resolvedPhotoUrl?.takeIf { it.isNotBlank() }?.let { claimPayload["photoUrl"] = it }
+                            claimRef.set(claimPayload).await()
+                        } else if (claimSnap.getString("uid") == uid) {
+                            val needsClaimSync = claimSnap.getString("bio") != resolvedBio ||
+                                (!resolvedPhotoUrl.isNullOrBlank() && claimSnap.getString("photoUrl").isNullOrBlank()) ||
+                                claimSnap.getString("displayName") != resolvedDisplayName
+                            if (needsClaimSync) {
+                                val claimPayload = linkedMapOf<String, Any>(
                                     "uid" to uid,
                                     "username" to existingUsername,
-                                    "displayName" to (existingName ?: safeName),
+                                    "displayName" to resolvedDisplayName,
+                                    "bio" to resolvedBio,
                                     "updatedAt" to FieldValue.serverTimestamp()
                                 )
-                            ).await()
+                                resolvedPhotoUrl?.takeIf { it.isNotBlank() }?.let { claimPayload["photoUrl"] = it }
+                                claimRef.set(claimPayload).await()
+                            }
                         }
                     }
+                }
+                runCatching {
+                    syncPublicProfileSnapshot(
+                        uid = uid,
+                        displayName = resolvedDisplayName,
+                        username = existingUsername,
+                        bio = resolvedBio,
+                        photoUrl = resolvedPhotoUrl
+                    )
                 }
             }
             Result.success(Unit)
@@ -227,6 +270,7 @@ open class FirestoreChatSyncService(
                     throw IllegalArgumentException("Username must be 2–32 characters using letters, numbers, '.' or '_'.")
                 }
 
+                val publicProfileRef = db.collection(PUBLIC_PROFILES_COLLECTION).document(uid)
                 val newClaimRef = if (newLower.isNotBlank()) {
                     db.collection(USERNAMES_COLLECTION).document(newLower)
                 } else null
@@ -234,8 +278,15 @@ open class FirestoreChatSyncService(
                     db.collection(USERNAMES_COLLECTION).document(oldLower)
                 } else null
 
+                val publicProfileSnap = tx.get(publicProfileRef)
                 val newClaimSnap = newClaimRef?.let { tx.get(it) }
                 val oldClaimSnap = oldClaimRef?.let { tx.get(it) }
+
+                val resolvedPhotoUrl = userSnap.getString("photoUrl")
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                    ?.take(2000)
+                    ?: auth.currentUser?.photoUrl?.toString()?.takeIf { it.isNotBlank() }?.take(2000)
 
                 if (newClaimSnap != null && newClaimSnap.exists()) {
                     val ownerUid = newClaimSnap.getString("uid").orEmpty()
@@ -301,18 +352,52 @@ open class FirestoreChatSyncService(
                 }
 
                 if (newClaimRef != null && cleanUsername.isNotBlank()) {
-                    tx.set(
-                        newClaimRef,
-                        mapOf(
-                            "uid" to uid,
-                            "username" to cleanUsername,
-                            "displayName" to resolvedDisplayName,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
+                    val claimPayload = linkedMapOf<String, Any>(
+                        "uid" to uid,
+                        "username" to cleanUsername,
+                        "displayName" to resolvedDisplayName,
+                        "bio" to cleanBio,
+                        "updatedAt" to FieldValue.serverTimestamp()
                     )
+                    if (!resolvedPhotoUrl.isNullOrBlank()) {
+                        claimPayload["photoUrl"] = resolvedPhotoUrl
+                    }
+                    tx.set(newClaimRef, claimPayload)
                 }
                 if (oldClaimRef != null && oldClaimSnap != null && oldClaimSnap.exists() && oldClaimSnap.getString("uid") == uid) {
                     tx.delete(oldClaimRef)
+                }
+
+                val effectivePublicUsername = cleanUsername.ifBlank { oldUsername }
+                if (!publicProfileSnap.exists()) {
+                    val pubPayload = linkedMapOf<String, Any>(
+                        "userId" to uid,
+                        "displayName" to resolvedDisplayName,
+                        "bio" to cleanBio,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (effectivePublicUsername.isNotBlank()) {
+                        pubPayload["username"] = effectivePublicUsername
+                        pubPayload["usernameLower"] = effectivePublicUsername.lowercase()
+                    }
+                    if (!resolvedPhotoUrl.isNullOrBlank()) {
+                        pubPayload["photoUrl"] = resolvedPhotoUrl
+                    }
+                    tx.set(publicProfileRef, pubPayload)
+                } else {
+                    val pubUpdates = linkedMapOf<String, Any>(
+                        "displayName" to resolvedDisplayName,
+                        "bio" to cleanBio,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (effectivePublicUsername.isNotBlank()) {
+                        pubUpdates["username"] = effectivePublicUsername
+                        pubUpdates["usernameLower"] = effectivePublicUsername.lowercase()
+                    }
+                    if (!resolvedPhotoUrl.isNullOrBlank()) {
+                        pubUpdates["photoUrl"] = resolvedPhotoUrl
+                    }
+                    tx.update(publicProfileRef, pubUpdates)
                 }
 
                 UsernameUpdateOutcome(
@@ -336,13 +421,104 @@ open class FirestoreChatSyncService(
         return try {
             val clean = fields.filterValues { it != null }.toMutableMap()
             clean["updatedAt"] = FieldValue.serverTimestamp()
-            db.collection(USERS_COLLECTION).document(uid).update(clean).await()
+            val userRef = db.collection(USERS_COLLECTION).document(uid)
+            userRef.update(clean).await()
+
+            val touchesPublicFields = clean.keys.any {
+                it in setOf("displayName", "username", "bio", "photoUrl")
+            }
+            if (touchesPublicFields) {
+                runCatching {
+                    val userSnap = userRef.get().await()
+                    val displayName = userSnap.getString("displayName")
+                        ?: (clean["displayName"] as? String).orEmpty()
+                    val username = userSnap.getString("username")
+                        ?: (clean["username"] as? String).orEmpty()
+                    val bio = userSnap.getString("bio")
+                        ?: (clean["bio"] as? String).orEmpty()
+                    val photoUrl = userSnap.getString("photoUrl")
+                        ?: (clean["photoUrl"] as? String)
+                    syncPublicProfileSnapshot(
+                        uid = uid,
+                        displayName = displayName,
+                        username = username,
+                        bio = bio,
+                        photoUrl = photoUrl
+                    )
+                    val cleanUsername = username.trim().removePrefix("@")
+                    if (cleanUsername.isNotBlank() && USERNAME_KEY_REGEX.matches(cleanUsername.lowercase())) {
+                        val lower = cleanUsername.lowercase()
+                        val claimRef = db.collection(USERNAMES_COLLECTION).document(lower)
+                        val claimSnap = claimRef.get().await()
+                        if (!claimSnap.exists() || claimSnap.getString("uid") == uid) {
+                            val claimPayload = linkedMapOf<String, Any>(
+                                "uid" to uid,
+                                "username" to cleanUsername,
+                                "displayName" to displayName.trim().ifBlank { "Esosa User" }.take(80),
+                                "bio" to bio.trim().take(200),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                            photoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(2000)?.let {
+                                claimPayload["photoUrl"] = it
+                            }
+                            claimRef.set(claimPayload).await()
+                        }
+                    }
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, path, auth)
             Result.failure(e)
+        }
+    }
+
+    private suspend fun syncPublicProfileSnapshot(
+        uid: String,
+        displayName: String,
+        username: String,
+        bio: String,
+        photoUrl: String?
+    ) {
+        val safeDisplayName = displayName.trim().ifBlank { "Esosa User" }.take(80)
+        val cleanUsername = username.trim().removePrefix("@").take(32)
+        val lower = cleanUsername.lowercase()
+        val cleanBio = bio.trim().take(200)
+        val cleanPhoto = photoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(2000)
+
+        val pubRef = db.collection(PUBLIC_PROFILES_COLLECTION).document(uid)
+        val existingPub = pubRef.get().await()
+        if (!existingPub.exists()) {
+            val payload = linkedMapOf<String, Any>(
+                "userId" to uid,
+                "displayName" to safeDisplayName,
+                "bio" to cleanBio,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (cleanUsername.isNotBlank()) {
+                payload["username"] = cleanUsername
+                payload["usernameLower"] = lower
+            }
+            if (cleanPhoto != null) {
+                payload["photoUrl"] = cleanPhoto
+            }
+            pubRef.set(payload).await()
+        } else {
+            val updates = linkedMapOf<String, Any>(
+                "displayName" to safeDisplayName,
+                "bio" to cleanBio,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (cleanUsername.isNotBlank()) {
+                updates["username"] = cleanUsername
+                updates["usernameLower"] = lower
+            }
+            if (cleanPhoto != null) {
+                updates["photoUrl"] = cleanPhoto
+            }
+            pubRef.update(updates).await()
         }
     }
 
@@ -882,6 +1058,7 @@ open class FirestoreChatSyncService(
 
     companion object {
         const val USERS_COLLECTION = "users"
+        const val PUBLIC_PROFILES_COLLECTION = "public_profiles"
         const val USERNAMES_COLLECTION = "usernames"
         const val ROOMS_COLLECTION = "rooms"
         const val INVITES_COLLECTION = "invites"

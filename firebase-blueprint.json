@@ -352,9 +352,26 @@
         "uid": { "type": "string", "description": "Owner Firebase Auth UID" },
         "username": { "type": "string", "description": "Canonical username handle" },
         "displayName": { "type": "string", "description": "Optional user display name" },
+        "bio": { "type": "string", "description": "Optional public profile bio" },
+        "photoUrl": { "type": "string", "description": "Optional public avatar URL" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
       "required": ["uid", "username", "updatedAt"]
+    },
+    "PublicUserProfile": {
+      "title": "PublicUserProfile",
+      "description": "Publicly readable user profile subset (displayName, username, bio, photoUrl) safe for cross-user viewing.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "Public display name" },
+        "username": { "type": "string", "description": "Canonical username handle" },
+        "usernameLower": { "type": "string", "description": "Lowercase username handle for indexed lookup" },
+        "bio": { "type": "string", "description": "User profile bio" },
+        "photoUrl": { "type": "string", "description": "Public avatar URL" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "displayName", "updatedAt"]
     }
   },
   "firestore": {
@@ -445,6 +462,10 @@
     "/usernames/{uname}": {
       "schema": { "$ref": "#/entities/UsernameClaim" },
       "description": "Unique lowercase username claims ensuring no two accounts share the same handle."
+    },
+    "/public_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicUserProfile" },
+      "description": "Publicly readable user profile fields (displayName, username, bio, photoUrl) for viewing other users' profiles."
     }
   }
 }

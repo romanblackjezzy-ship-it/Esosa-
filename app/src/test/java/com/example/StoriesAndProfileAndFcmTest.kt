@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.example.core.UiState
+import com.example.data.model.PublicUserProfile
 import com.example.data.model.SocialMediaType
 import com.example.data.model.SocialPost
 import com.example.data.model.SocialStory
@@ -639,5 +640,51 @@ class StoriesAndProfileAndFcmTest {
         composeTestRule.onNodeWithTag("instagram_reels_screen").assertIsDisplayed()
         composeTestRule.onNodeWithTag("reel_video_player_reel_video_1").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
+    }
+
+    @Test
+    fun `viewing another user profile displays their public bio even when they have no posts`() {
+        val viewerUid = "user_b_uid"
+        val userAProfile = PublicUserProfile(
+            userId = "user_a_uid",
+            displayName = "Alice Creator",
+            username = "alice_studio",
+            bio = "Film photography & travel notes",
+            photoUrl = "https://example.com/alice.jpg"
+        )
+
+        composeTestRule.setContent {
+            EsosaTheme {
+                InstagramProfileScreen(
+                    currentUid = viewerUid,
+                    userProfile = UserProfile(
+                        id = viewerUid,
+                        userId = viewerUid,
+                        displayName = "Bob Viewer",
+                        username = "bob_viewer",
+                        bio = "Bob own bio"
+                    ),
+                    postsState = UiState.Success(emptyList()),
+                    savedPostIds = emptySet(),
+                    followEdges = emptyList(),
+                    viewingUsername = "alice_studio",
+                    viewedPublicProfile = userAProfile,
+                    onOpenCreate = {},
+                    onSelectPost = {},
+                    onOpenMessages = {},
+                    onOpenCalls = {},
+                    onOpenSettings = {},
+                    onUpdateLocalProfile = { _, _, _ -> },
+                    onUpdateProfilePhoto = { _, _ -> },
+                    onSignOut = {}
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("@alice_studio").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Alice Creator").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Film photography & travel notes").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("profile_follow_button").assertIsDisplayed()
     }
 }

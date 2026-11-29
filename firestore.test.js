@@ -1177,4 +1177,80 @@ test("Username 3-per-month quota, unique /usernames registry, 2-member DM rooms,
   await assertSucceeds(bobDb.collection("posts").doc("post_sync_1").delete());
 });
 
+test("Public user profiles (/public_profiles) and /usernames expose bio cross-user with strict owner-only writes", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Unauthenticated read/write denied
+  await assertFails(unauthDb.collection("public_profiles").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("public_profiles").get());
+
+  // Alice writes her public profile with bio & photoUrl and claims username with bio/photoUrl
+  await assertSucceeds(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice Creator",
+      username: "alice_creator",
+      usernameLower: "alice_creator",
+      bio: "Film photography & travel diaries",
+      photoUrl: "https://example.com/alice.jpg",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("usernames").doc("alice_creator").set({
+      uid: ALICE_UID,
+      username: "alice_creator",
+      displayName: "Alice Creator",
+      bio: "Film photography & travel diaries",
+      photoUrl: "https://example.com/alice.jpg",
+      updatedAt: now,
+    })
+  );
+
+  // Bob can read Alice's public profile directly and query by usernameLower/displayName
+  await assertSucceeds(bobDb.collection("public_profiles").doc(ALICE_UID).get());
+  await assertSucceeds(
+    bobDb.collection("public_profiles").where("usernameLower", "==", "alice_creator").limit(1).get()
+  );
+  await assertSucceeds(
+    bobDb.collection("public_profiles").where("displayName", "==", "Alice Creator").limit(1).get()
+  );
+
+  // Alice can update her bio cleanly
+  await assertSucceeds(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).update({
+      bio: "Updated creator bio",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Bob cannot create, overwrite, update, or delete Alice's public profile
+  await assertFails(
+    bobDb.collection("public_profiles").doc(ALICE_UID).update({
+      bio: "Hijacked bio",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("public_profiles").doc(ALICE_UID).delete()
+  );
+
+  // Ghost fields or oversized bio rejected even for owner
+  await assertFails(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).update({
+      email: "alice@example.com",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).update({
+      bio: "x".repeat(205),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
 

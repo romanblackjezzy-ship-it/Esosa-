@@ -91,6 +91,8 @@ import coil.compose.AsyncImage
 import com.example.core.UiState
 import com.example.data.media.CameraPhotoHelper
 import com.example.data.media.ImageCompressionPreset
+import com.example.data.model.PostComment
+import com.example.data.model.PublicUserProfile
 import com.example.data.model.SocialFormatters
 import com.example.data.model.SocialMediaType
 import com.example.data.model.SocialPost
@@ -153,6 +155,7 @@ fun InstagramProfileScreen(
     onOpenArchivedStory: (SocialStory) -> Unit = onOpenStory,
     onAddStoryClick: () -> Unit = {},
     viewingUsername: String? = null,
+    viewedPublicProfile: PublicUserProfile? = null,
     onBack: (() -> Unit)? = null,
     onToggleFollow: ((String, String) -> Unit)? = null,
     onMessageUser: ((String, String) -> Unit)? = null
@@ -268,29 +271,72 @@ fun InstagramProfileScreen(
     }
 
     val allPosts = (postsState as? UiState.Success)?.data.orEmpty()
-    val authorSamplePost = remember(allPosts, targetHandle) {
-        allPosts.firstOrNull { it.authorUsername.trim().removePrefix("@").equals(targetHandle, ignoreCase = true) }
+    val authorSamplePost = remember(allPosts, targetHandle, viewedPublicProfile) {
+        allPosts.firstOrNull {
+            it.authorUsername.trim().removePrefix("@").equals(targetHandle, ignoreCase = true) ||
+                (!viewedPublicProfile?.userId.isNullOrBlank() && it.authorId == viewedPublicProfile?.userId)
+        }
     }
-    val effectiveUid = if (isCurrentUser) currentUid else (authorSamplePost?.authorId ?: "user_$targetHandle")
+    val authorSampleStory = remember(stories, targetHandle, viewedPublicProfile) {
+        stories.firstOrNull {
+            it.authorUsername.trim().removePrefix("@").equals(targetHandle, ignoreCase = true) ||
+                (!viewedPublicProfile?.userId.isNullOrBlank() && it.authorId == viewedPublicProfile?.userId)
+        }
+    }
+    val matchedPublicProfile = remember(viewedPublicProfile, targetHandle, authorSamplePost, authorSampleStory) {
+        viewedPublicProfile?.takeIf { pub ->
+            val cleanPubUser = pub.username.trim().removePrefix("@")
+            val candidateUid = authorSamplePost?.authorId ?: authorSampleStory?.authorId
+            (candidateUid != null && pub.userId == candidateUid) ||
+                (cleanPubUser.isNotBlank() && cleanPubUser.equals(targetHandle, ignoreCase = true)) ||
+                pub.displayName.trim().equals(targetHandle, ignoreCase = true) ||
+                candidateUid == null
+        }
+    }
+    val resolvedTargetHandle = if (isCurrentUser) {
+        handleLabel.trim().removePrefix("@")
+    } else {
+        matchedPublicProfile?.username?.trim()?.removePrefix("@")?.takeIf { it.isNotBlank() } ?: targetHandle
+    }
+    val effectiveUid = if (isCurrentUser) {
+        currentUid
+    } else {
+        matchedPublicProfile?.userId?.takeIf { it.isNotBlank() }
+            ?: authorSamplePost?.authorId
+            ?: authorSampleStory?.authorId
+            ?: "user_$resolvedTargetHandle"
+    }
     val effectiveDisplayName = if (isCurrentUser) {
         userProfile.displayName.ifBlank { handleLabel }
     } else {
-        authorSamplePost?.authorDisplayName?.ifBlank { targetHandle } ?: targetHandle
+        matchedPublicProfile?.displayName?.takeIf { it.isNotBlank() }
+            ?: authorSamplePost?.authorDisplayName?.takeIf { it.isNotBlank() }
+            ?: resolvedTargetHandle
     }
-    val effectivePhotoUrl = if (isCurrentUser) userProfile.photoUrl else (authorSamplePost?.authorPhotoUrl ?: "")
-    val effectiveBio = if (isCurrentUser) userProfile.bio else ""
-    val effectiveHandleLabel = if (isCurrentUser) handleLabel else "@$targetHandle"
+    val effectivePhotoUrl = if (isCurrentUser) {
+        userProfile.photoUrl
+    } else {
+        matchedPublicProfile?.photoUrl?.takeIf { it.isNotBlank() }
+            ?: authorSamplePost?.authorPhotoUrl?.takeIf { it.isNotBlank() }
+            ?: authorSampleStory?.authorPhotoUrl.orEmpty()
+    }
+    val effectiveBio = if (isCurrentUser) {
+        userProfile.bio
+    } else {
+        matchedPublicProfile?.bio.orEmpty()
+    }
+    val effectiveHandleLabel = if (isCurrentUser) handleLabel else "@$resolvedTargetHandle"
 
-    val profilePosts = remember(allPosts, effectiveUid, targetHandle, isCurrentUser, currentUid) {
+    val profilePosts = remember(allPosts, effectiveUid, resolvedTargetHandle, isCurrentUser, currentUid) {
         if (isCurrentUser) allPosts.filter { it.authorId == currentUid }
         else allPosts.filter {
-            it.authorUsername.trim().removePrefix("@").equals(targetHandle, ignoreCase = true) ||
+            it.authorUsername.trim().removePrefix("@").equals(resolvedTargetHandle, ignoreCase = true) ||
                 (effectiveUid.isNotBlank() && it.authorId == effectiveUid)
         }
     }
     val profileReels = remember(profilePosts) { profilePosts.filter { it.mediaType == SocialMediaType.REEL } }
-    val profileTaggedPosts = remember(allPosts, targetHandle, handleLabel, isCurrentUser) {
-        val checkHandle = if (isCurrentUser) handleLabel.trim().removePrefix("@") else targetHandle
+    val profileTaggedPosts = remember(allPosts, resolvedTargetHandle, handleLabel, isCurrentUser) {
+        val checkHandle = if (isCurrentUser) handleLabel.trim().removePrefix("@") else resolvedTargetHandle
         allPosts.filter { post ->
             checkHandle.isNotBlank() && post.taggedUsernames.any { tag ->
                 tag.trim().removePrefix("@").equals(checkHandle, ignoreCase = true)
@@ -309,16 +355,16 @@ fun InstagramProfileScreen(
     val chunkedRows = remember(displayedPosts) { displayedPosts.chunked(3) }
     val chunkedArchiveRows = remember(archivedStories) { archivedStories.chunked(3) }
 
-    val isFollowingTarget = remember(followEdges, currentUid, effectiveUid, targetHandle, isCurrentUser) {
+    val isFollowingTarget = remember(followEdges, currentUid, effectiveUid, resolvedTargetHandle, isCurrentUser) {
         if (isCurrentUser) false
         else followEdges.any {
             it.followerId == currentUid &&
-                (it.targetUid == effectiveUid || it.targetUsername.trim().removePrefix("@").equals(targetHandle, ignoreCase = true))
+                (it.targetUid == effectiveUid || it.targetUsername.trim().removePrefix("@").equals(resolvedTargetHandle, ignoreCase = true))
         }
     }
-    val targetFollowersCount = remember(followEdges, effectiveUid, targetHandle, profilePosts.size) {
+    val targetFollowersCount = remember(followEdges, effectiveUid, resolvedTargetHandle, profilePosts.size) {
         val count = followEdges.count {
-            it.targetUid == effectiveUid || it.targetUsername.trim().removePrefix("@").equals(targetHandle, ignoreCase = true)
+            it.targetUid == effectiveUid || it.targetUsername.trim().removePrefix("@").equals(resolvedTargetHandle, ignoreCase = true)
         }
         if (count > 0) count else if (profilePosts.isNotEmpty()) 1 else 0
     }
@@ -332,10 +378,10 @@ fun InstagramProfileScreen(
         followEdges.count { it.followerId == currentUid }
     }
 
-    val activeStoryForUser = remember(stories, effectiveUid, targetHandle, isCurrentUser, currentUid) {
+    val activeStoryForUser = remember(stories, effectiveUid, resolvedTargetHandle, isCurrentUser, currentUid) {
         if (isCurrentUser) stories.firstOrNull { it.authorId == currentUid && it.isActiveStory() }
         else stories.firstOrNull {
-            (it.authorId == effectiveUid || it.authorUsername.trim().removePrefix("@").equals(targetHandle, ignoreCase = true)) && it.isActiveStory()
+            (it.authorId == effectiveUid || it.authorUsername.trim().removePrefix("@").equals(resolvedTargetHandle, ignoreCase = true)) && it.isActiveStory()
         }
     }
 
@@ -516,7 +562,7 @@ fun InstagramProfileScreen(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = effectiveBio.ifBlank { "No bio:" },
+                        text = effectiveBio.ifBlank { if (isCurrentUser) "No bio:" else "No bio yet" },
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
                         color = if (effectiveBio.isNotBlank()) {
                             MaterialTheme.colorScheme.onBackground
@@ -571,7 +617,7 @@ fun InstagramProfileScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Button(
-                                onClick = { onToggleFollow?.invoke(effectiveUid, targetHandle) },
+                                onClick = { onToggleFollow?.invoke(effectiveUid, resolvedTargetHandle) },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (isFollowingTarget) MaterialTheme.colorScheme.surfaceVariant else InstagramBlue,
                                     contentColor = if (isFollowingTarget) MaterialTheme.colorScheme.onSurfaceVariant else Color.White
@@ -586,7 +632,7 @@ fun InstagramProfileScreen(
                             }
                             ProfileSecondaryButton(
                                 label = "Message",
-                                onClick = { onMessageUser?.invoke(effectiveUid, targetHandle) },
+                                onClick = { onMessageUser?.invoke(effectiveUid, resolvedTargetHandle) },
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("profile_message_button")

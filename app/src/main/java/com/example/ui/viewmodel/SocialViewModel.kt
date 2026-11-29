@@ -9,6 +9,7 @@ import com.example.data.model.MediaCropSpec
 import com.example.data.model.PostComment
 import com.example.data.model.PostFilter
 import com.example.data.model.PostReport
+import com.example.data.model.PublicUserProfile
 import com.example.data.model.SocialMediaType
 import com.example.data.model.SocialPost
 import com.example.data.model.SocialStory
@@ -335,6 +336,39 @@ class SocialViewModel(
 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
+
+    private val _viewedPublicProfile = MutableStateFlow<PublicUserProfile?>(null)
+    val viewedPublicProfile: StateFlow<PublicUserProfile?> = _viewedPublicProfile.asStateFlow()
+    private var viewedProfileJob: Job? = null
+    private var observedProfileKey: Pair<String, String?>? = null
+
+    fun observeProfileForUser(handleOrName: String?, knownUid: String?) {
+        val cleanHandle = handleOrName?.trim()?.removePrefix("@").orEmpty()
+        val cleanUid = knownUid?.trim()?.takeIf {
+            it.isNotBlank() && it != LocalProfilePreferences.LOCAL_USER_ID && !it.startsWith("user_")
+        }
+        if (cleanHandle.isBlank() && cleanUid.isNullOrBlank()) {
+            viewedProfileJob?.cancel()
+            viewedProfileJob = null
+            observedProfileKey = null
+            _viewedPublicProfile.value = null
+            return
+        }
+        val key = cleanHandle.lowercase() to cleanUid
+        if (observedProfileKey == key && viewedProfileJob?.isActive == true) {
+            return
+        }
+        observedProfileKey = key
+        viewedProfileJob?.cancel()
+        _viewedPublicProfile.value = null
+        viewedProfileJob = viewModelScope.launch {
+            repository.observePublicUserProfile(cleanHandle, cleanUid)
+                .catch { emit(null) }
+                .collect { profile ->
+                    _viewedPublicProfile.value = profile
+                }
+        }
+    }
 
     fun refreshFeed() {
         if (_isRefreshingFeed.value) return

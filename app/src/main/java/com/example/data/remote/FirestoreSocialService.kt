@@ -2,6 +2,7 @@ package com.example.data.remote
 
 import com.example.data.model.PostComment
 import com.example.data.model.PostReport
+import com.example.data.model.PublicUserProfile
 import com.example.data.model.SocialMediaType
 import com.example.data.model.SocialPost
 import com.example.data.model.SocialStory
@@ -14,8 +15,10 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -238,6 +241,95 @@ class FirestoreSocialService(
                 trySend(edges)
             }
         awaitClose { reg.remove() }
+    }
+
+    fun observePublicUserProfile(
+        handleOrName: String,
+        knownUid: String? = null
+    ): Flow<PublicUserProfile?> = callbackFlow {
+        val cleanInput = handleOrName.trim().removePrefix("@")
+        val normalizedHandle = cleanInput.replace(" ", "_").lowercase()
+        val validKnownUid = knownUid?.trim()?.takeIf {
+            it.isNotBlank() && it != "local_me" && !it.startsWith("user_")
+        }
+
+        var registration: ListenerRegistration? = null
+        try {
+            var resolvedUid = validKnownUid
+            var claimFallback: PublicUserProfile? = null
+
+            if (normalizedHandle.isNotBlank() && USERNAME_KEY_REGEX.matches(normalizedHandle)) {
+                val claimSnap = runCatching {
+                    db.collection(USERNAMES_COLLECTION).document(normalizedHandle).get().await()
+                }.getOrNull()
+                if (claimSnap != null && claimSnap.exists()) {
+                    val claimUid = claimSnap.getString("uid").orEmpty()
+                    if (claimUid.isNotBlank()) {
+                        if (resolvedUid.isNullOrBlank()) resolvedUid = claimUid
+                        claimFallback = PublicUserProfile(
+                            userId = claimUid,
+                            displayName = claimSnap.getString("displayName").orEmpty(),
+                            username = claimSnap.getString("username").orEmpty(),
+                            bio = claimSnap.getString("bio").orEmpty(),
+                            photoUrl = claimSnap.getString("photoUrl").orEmpty()
+                        )
+                    }
+                }
+            }
+
+            if (resolvedUid.isNullOrBlank() && normalizedHandle.isNotBlank()) {
+                val byLower = runCatching {
+                    db.collection(PUBLIC_PROFILES_COLLECTION)
+                        .whereEqualTo("usernameLower", normalizedHandle)
+                        .limit(1)
+                        .get()
+                        .await()
+                }.getOrNull()
+                resolvedUid = byLower?.documents?.firstOrNull()?.let { doc ->
+                    doc.getString("userId")?.takeIf { it.isNotBlank() } ?: doc.id
+                }
+            }
+
+            if (resolvedUid.isNullOrBlank() && cleanInput.isNotBlank()) {
+                val byDisplayName = runCatching {
+                    db.collection(PUBLIC_PROFILES_COLLECTION)
+                        .whereEqualTo("displayName", cleanInput)
+                        .limit(1)
+                        .get()
+                        .await()
+                }.getOrNull()
+                resolvedUid = byDisplayName?.documents?.firstOrNull()?.let { doc ->
+                    doc.getString("userId")?.takeIf { it.isNotBlank() } ?: doc.id
+                }
+            }
+
+            if (!resolvedUid.isNullOrBlank()) {
+                val targetUid = resolvedUid
+                registration = db.collection(PUBLIC_PROFILES_COLLECTION)
+                    .document(targetUid)
+                    .addSnapshotListener { snap, err ->
+                        if (err != null) {
+                            FirestoreErrorHandler.handleFirestoreError(
+                                err,
+                                OperationType.GET,
+                                "$PUBLIC_PROFILES_COLLECTION/$targetUid",
+                                auth
+                            )
+                            return@addSnapshotListener
+                        }
+                        val parsed = snap?.let(FirestoreSnapshotMappers::parsePublicProfile)
+                        trySend(parsed ?: claimFallback)
+                    }
+            } else {
+                trySend(claimFallback)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            trySend(null)
+        }
+
+        awaitClose { registration?.remove() }
     }
 
     suspend fun createPost(
@@ -931,5 +1023,8 @@ class FirestoreSocialService(
         private const val FOLLOWS_COLLECTION = "follows"
         private const val HIGHLIGHTS_COLLECTION = "highlights"
         private const val POST_REPORTS_COLLECTION = "post_reports"
+        private const val PUBLIC_PROFILES_COLLECTION = "public_profiles"
+        private const val USERNAMES_COLLECTION = "usernames"
+        private val USERNAME_KEY_REGEX = Regex("^[a-z0-9._\\-]{2,32}$")
     }
 }

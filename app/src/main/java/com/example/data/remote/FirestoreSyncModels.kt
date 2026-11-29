@@ -1,6 +1,7 @@
 package com.example.data.remote
 
 import androidx.annotation.Keep
+import com.example.data.model.PublicUserProfile
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.DocumentSnapshot
@@ -27,6 +28,19 @@ data class FirestoreUserProfileDto(
     val hasUpdatedUsername: Boolean = false,
     val usernameChangeTimestamps: List<Long> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestorePublicProfileDto(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val username: String = "",
+    val usernameLower: String = "",
+    val bio: String = "",
+    val photoUrl: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
@@ -118,6 +132,18 @@ internal object FirestoreSnapshotMappers {
             usernameChangeTimestamps = parseLongList(doc.get("usernameChangeTimestamps")),
             createdAt = doc.getTimestamp("createdAt", estimate),
             updatedAt = doc.getTimestamp("updatedAt", estimate)
+        )
+    }
+
+    fun parsePublicProfile(doc: DocumentSnapshot): PublicUserProfile? {
+        if (!doc.exists()) return null
+        val userId = doc.getString("userId")?.takeIf { it.isNotBlank() } ?: doc.id
+        return PublicUserProfile(
+            userId = userId,
+            displayName = doc.getString("displayName").orEmpty(),
+            username = doc.getString("username").orEmpty(),
+            bio = doc.getString("bio").orEmpty(),
+            photoUrl = doc.getString("photoUrl").orEmpty()
         )
     }
 

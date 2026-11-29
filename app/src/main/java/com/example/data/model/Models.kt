@@ -118,6 +118,14 @@ data class UserProfile(
     }
 }
 
+data class PublicUserProfile(
+    val userId: String = "",
+    val displayName: String = "",
+    val username: String = "",
+    val bio: String = "",
+    val photoUrl: String = ""
+)
+
 data class ChatRoom(
     val id: String = "",
     val title: String = "",
