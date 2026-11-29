@@ -1,26 +1,18 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.ChatKind
-import com.example.data.repository.ChatRepository
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -30,14 +22,14 @@ fun NewChatDialog(
     onConfirm: (title: String, topic: String, kind: ChatKind) -> Unit,
     onJoinByCode: (String) -> Unit
 ) {
-    var emailInput by remember { mutableStateOf("") }
+    var usernameInput by remember { mutableStateOf("") }
     var groupTitleInput by remember { mutableStateOf("") }
     var groupTopicInput by remember { mutableStateOf("") }
     var roomCodeInput by remember { mutableStateOf("") }
-    var activeTab by remember { mutableStateOf(0) } // 0: Direct, 1: Group/Channel, 2: Join Code
+    var activeTab by remember { mutableStateOf(0) }
 
-    val trimmedEmail = emailInput.trim()
-    val isValidEmail = ChatRepository.isValidEmail(trimmedEmail)
+    val trimmedUsername = usernameInput.trim()
+    val isValidUsername = trimmedUsername.length >= 2
     val trimmedCode = roomCodeInput.trim()
 
     AlertDialog(
@@ -55,21 +47,9 @@ fun NewChatDialog(
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                 )
                 TabRow(selectedTabIndex = activeTab) {
-                    Tab(
-                        selected = activeTab == 0,
-                        onClick = { activeTab = 0 },
-                        text = { Text("Direct") }
-                    )
-                    Tab(
-                        selected = activeTab == 1,
-                        onClick = { activeTab = 1 },
-                        text = { Text("Group") }
-                    )
-                    Tab(
-                        selected = activeTab == 2,
-                        onClick = { activeTab = 2 },
-                        text = { Text("Join Code") }
-                    )
+                    Tab(selected = activeTab == 0, onClick = { activeTab = 0 }, text = { Text("Direct") })
+                    Tab(selected = activeTab == 1, onClick = { activeTab = 1 }, text = { Text("Group") })
+                    Tab(selected = activeTab == 2, onClick = { activeTab = 2 }, text = { Text("Join Code") })
                 }
             }
         },
@@ -83,21 +63,21 @@ fun NewChatDialog(
                 when (activeTab) {
                     0 -> {
                         Text(
-                            text = "Enter a user's email address to start an encrypted direct message.",
+                            text = "Enter a username to start a direct message.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         OutlinedTextField(
-                            value = emailInput,
-                            onValueChange = { if (it.length <= 120) emailInput = it },
-                            label = { Text("User Email") },
-                            placeholder = { Text("teammate@esosa.app") },
+                            value = usernameInput,
+                            onValueChange = { if (it.length <= 40) usernameInput = it },
+                            label = { Text("Username") },
+                            placeholder = { Text("@username") },
                             singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                            leadingIcon = { Icon(Icons.Filled.Email, contentDescription = null) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                            leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("create_room_email_input")
+                                .testTag("create_room_username_input")
                         )
                     }
                     1 -> {
@@ -152,11 +132,11 @@ fun NewChatDialog(
                 0 -> {
                     Button(
                         onClick = {
-                            if (isValidEmail) {
-                                onConfirm(trimmedEmail.lowercase(), "", ChatKind.DIRECT)
+                            if (isValidUsername) {
+                                onConfirm(trimmedUsername, "", ChatKind.DIRECT)
                             }
                         },
-                        enabled = isValidEmail && !isBusy,
+                        enabled = isValidUsername && !isBusy,
                         modifier = Modifier.testTag("confirm_create_room_button")
                     ) {
                         Text("Start Chat")
