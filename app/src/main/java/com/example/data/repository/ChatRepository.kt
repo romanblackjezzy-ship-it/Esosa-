@@ -446,37 +446,8 @@ class ChatRepository(
     }
 
     private suspend fun ensurePersonalSavedVault(uid: String) {
-        val vaultId = "saved_${uid.take(24)}"
-        val existing = dao.getRoomById(vaultId)
-        val now = System.currentTimeMillis()
-        if (existing == null) {
-            val savedRoom = ChatRoom(
-                id = vaultId,
-                title = "Saved Messages",
-                topic = "Personal cloud notes, links, voice memos & photos",
-                chatKind = ChatKind.SAVED,
-                roomCode = "SVD${uid.take(6).uppercase()}",
-                ownerId = uid,
-                memberUids = listOf(uid),
-                memberCount = 1,
-                isPinned = true,
-                lastMessageText = "",
-                lastMessageSenderName = "",
-                lastMessageIsMine = true,
-                lastMessageAtMillis = now,
-                createdAtMillis = now,
-                updatedAtMillis = now,
-                avatarKey = "saved",
-                handle = "saved",
-                isOnline = true,
-                onlineStatusText = "Personal cloud storage"
-            )
-            dao.upsertRoom(savedRoom.toEntity())
-            runFirestoreWrite {
-                syncService?.createRoomAndInvite(uid, savedRoom) ?: Result.success(Unit)
-            }
-        }
-        dao.deleteRoomById(SAVED_MESSAGES_ROOM_ID)
+    // Disabled – we no longer want Saved Messages
+    return
     }
 
     suspend fun ensureStarterChats(): Result<Unit> {
