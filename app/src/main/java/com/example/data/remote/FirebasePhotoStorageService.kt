@@ -114,6 +114,38 @@ class FirebasePhotoStorageService(
         }
     }
 
+    suspend fun uploadRoomVideoFile(
+        roomId: String,
+        messageId: String,
+        senderUid: String,
+        preparedFile: PreparedUploadFile,
+        onProgress: (Float) -> Unit = {}
+    ): UploadedPhoto {
+        require(roomId.isNotBlank()) { "Chat room ID is required to upload a video." }
+        require(messageId.isNotBlank()) { "Message ID is required to upload a video." }
+        require(senderUid.isNotBlank()) { "Sign in to upload videos." }
+
+        val storagePath = roomVideoStoragePath(roomId, messageId, "mp4")
+        val contentType = preparedFile.contentType
+            .takeIf { it.startsWith("video/", ignoreCase = true) }
+            ?: VIDEO_MP4_CONTENT_TYPE
+        val metadata = StorageMetadata.Builder()
+            .setContentType(contentType)
+            .setCustomMetadata("senderId", senderUid)
+            .build()
+
+        return uploadFileAndGetDownloadUrl(
+            fileUri = preparedFile.fileUri,
+            originalUri = preparedFile.originalUri ?: preparedFile.fileUri,
+            storagePath = storagePath,
+            metadata = metadata,
+            maxBytes = MAX_VIDEO_UPLOAD_BYTES,
+            mediaCategory = StorageMediaCategory.VIDEO,
+            fallbackBytesHint = preparedFile.sizeBytes,
+            onProgress = onProgress
+        )
+    }
+
     suspend fun uploadVoiceNoteFile(
         roomId: String,
         messageId: String,
@@ -829,6 +861,15 @@ class FirebasePhotoStorageService(
         ): String {
             val cleanExt = extension.trim().lowercase().ifBlank { "jpg" }
             return "rooms/$roomId/photos/$messageId.$cleanExt"
+        }
+
+        fun roomVideoStoragePath(
+            roomId: String,
+            messageId: String,
+            extension: String = "mp4"
+        ): String {
+            val cleanExt = extension.trim().lowercase().ifBlank { "mp4" }
+            return "rooms/$roomId/videos/$messageId.$cleanExt"
         }
 
         fun roomVoiceStoragePath(

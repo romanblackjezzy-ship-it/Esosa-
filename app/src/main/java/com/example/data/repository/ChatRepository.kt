@@ -1188,6 +1188,140 @@ class ChatRepository(
         }
     }
 
+    suspend fun sendRoomVideoMessage(
+        room: ChatRoom,
+        videoUri: Uri,
+        rawCaption: String = "",
+        onProgress: (Float) -> Unit = {}
+    ): Result<Unit> {
+        return try {
+            onProgress(0.08f)
+            val preparedFile = withContext(Dispatchers.IO) {
+                CameraPhotoHelper.prepareUploadVideoFile(appContext, videoUri)
+            }
+            onProgress(0.16f)
+            val profile = profilePreferences.getProfile()
+            val uid = currentUserId()
+            val senderDisplayName = profile.displayName.ifBlank { "You" }
+            val caption = rawCaption.trim().take(2000)
+            val now = System.currentTimeMillis()
+            val messageId = "vid_${now}_${UUID.randomUUID().toString().take(8)}"
+            val sizeMb = "%.1f MB".format((preparedFile.sizeBytes.coerceAtLeast(1024L)) / (1024f * 1024f))
+            val attachmentName = "video_${now}.mp4"
+            val sizeLabel = "Video • $sizeMb"
+
+            val remoteSync = syncService
+            val storageService = photoStorageService
+            val isCloudSyncedRoom = uid != LocalProfilePreferences.LOCAL_USER_ID &&
+                remoteSync != null &&
+                room.ownerId.isNotBlank()
+
+            var videoUrl: String
+            var storagePath: String
+            var uploadedRemotely = false
+            try {
+                if (isCloudSyncedRoom && storageService != null) {
+                    val cloudUpload = try {
+                        storageService.uploadRoomVideoFile(
+                            roomId = room.id,
+                            messageId = messageId,
+                            senderUid = uid,
+                            preparedFile = preparedFile,
+                            onProgress = onProgress
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (cloudUpload != null) {
+                        videoUrl = cloudUpload.downloadUrl
+                        storagePath = cloudUpload.storagePath
+                        uploadedRemotely = true
+                    } else {
+                        val savedFile = withContext(Dispatchers.IO) {
+                            val dir = java.io.File(appContext.filesDir, "chat_photos").apply {
+                                if (!exists()) mkdirs()
+                            }
+                            val dest = java.io.File(
+                                dir,
+                                "video_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.mp4"
+                            )
+                            preparedFile.file.copyTo(dest, overwrite = true)
+                            dest
+                        }
+                        videoUrl = Uri.fromFile(savedFile).toString()
+                        storagePath = savedFile.absolutePath
+                        onProgress(0.85f)
+                    }
+                } else {
+                    val savedFile = withContext(Dispatchers.IO) {
+                        val dir = java.io.File(appContext.filesDir, "chat_photos").apply {
+                            if (!exists()) mkdirs()
+                        }
+                        val dest = java.io.File(
+                            dir,
+                            "video_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.mp4"
+                        )
+                        preparedFile.file.copyTo(dest, overwrite = true)
+                        dest
+                    }
+                    videoUrl = Uri.fromFile(savedFile).toString()
+                    storagePath = savedFile.absolutePath
+                    onProgress(0.85f)
+                }
+            } finally {
+                preparedFile.file.delete()
+            }
+
+            val entity = RoomMessageEntity(
+                id = messageId,
+                roomId = room.id,
+                senderId = uid,
+                senderName = senderDisplayName,
+                text = caption.ifBlank { "Video" },
+                imageUrl = videoUrl,
+                storagePath = storagePath,
+                messageType = "document",
+                attachmentName = attachmentName,
+                attachmentSizeLabel = sizeLabel.take(40),
+                reactionsJson = "{}",
+                isRead = true,
+                createdAtMillis = now,
+                isSynced = !isCloudSyncedRoom || uploadedRemotely
+            )
+            dao.upsertRoomMessage(entity)
+            val previewText = if (caption.isNotBlank()) "🎥 $caption" else "🎥 Video"
+            dao.updateRoomLastMessage(
+                roomId = room.id,
+                lastText = previewText.take(240),
+                senderName = if (room.chatKind == ChatKind.SAVED) "" else senderDisplayName,
+                isMine = true,
+                lastAt = now,
+                updatedAt = now
+            )
+            val syncResult = if (isCloudSyncedRoom && remoteSync != null && uploadedRemotely) {
+                runFirestoreWrite {
+                    remoteSync.sendMessage(
+                        uid = uid,
+                        room = room,
+                        message = entity.toDomain(),
+                        senderPhotoUrl = profile.photoUrl,
+                        lastMessagePreview = previewText
+                    )
+                }
+            } else {
+                Result.success(Unit)
+            }
+            onProgress(1f)
+            syncResult
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun editRoomMessage(roomId: String, messageId: String, newText: String): Result<Unit> {
         return try {
             val cleaned = newText.trim().take(4000)
@@ -1615,6 +1749,22 @@ class ChatRepository(
                                 senderUid = uid,
                                 audioFile = localFile
                             )
+                        } else if (readyEntity.attachmentSizeLabel?.startsWith("Video") == true ||
+                            readyEntity.attachmentName?.endsWith(".mp4", ignoreCase = true) == true
+                        ) {
+                            val prepared = withContext(Dispatchers.IO) {
+                                CameraPhotoHelper.prepareUploadVideoFile(appContext, Uri.fromFile(localFile))
+                            }
+                            try {
+                                storage.uploadRoomVideoFile(
+                                    roomId = readyEntity.roomId,
+                                    messageId = readyEntity.id,
+                                    senderUid = uid,
+                                    preparedFile = prepared
+                                )
+                            } finally {
+                                prepared.file.delete()
+                            }
                         } else {
                             val prepared = withContext(Dispatchers.IO) {
                                 CameraPhotoHelper.prepareUploadImageFile(

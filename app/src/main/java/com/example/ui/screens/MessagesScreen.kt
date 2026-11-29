@@ -100,6 +100,7 @@ import com.example.data.model.StoryItem
 import com.example.data.model.UserProfile
 import com.example.ui.components.ChatSearchBar
 import com.example.ui.components.CreateStoryDialog
+import com.example.ui.components.NewChatDialog
 import com.example.ui.components.RoomsLoadingSkeleton
 import com.example.ui.components.StoriesStrip
 import com.example.ui.components.StoryViewerDialog
@@ -996,7 +997,7 @@ private fun InstagramInboxView(
     }
 
     if (showCreateDialog) {
-        TelegramCreateChatDialog(
+        NewChatDialog(
             isBusy = isBusy,
             onDismiss = { showCreateDialog = false },
             onConfirm = { title, topic, kind ->

@@ -557,6 +557,30 @@ class RoomsViewModel(
         }
     }
 
+    fun openOrCreateDirectMessage(
+        targetUid: String?,
+        targetUsername: String,
+        targetDisplayName: String = "",
+        onOpened: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _actionError.value = null
+            val result = repository.openOrCreateDirectMessage(
+                targetUid = targetUid,
+                targetUsername = targetUsername,
+                targetDisplayName = targetDisplayName
+            )
+            _isBusy.value = false
+            result.onSuccess { roomId ->
+                setSelectedRoom(roomId)
+                onOpened(roomId)
+            }.onFailure { err ->
+                _actionError.value = err.localizedMessage ?: "Could not open direct message."
+            }
+        }
+    }
+
     fun togglePinRoom(roomId: String) {
         viewModelScope.launch {
             repository.togglePinRoom(roomId).onFailure {
@@ -883,6 +907,45 @@ class RoomsViewModel(
                 throw e
             } catch (e: Exception) {
                 _actionError.value = e.localizedMessage ?: "Could not process captured photo."
+            } finally {
+                _photoUploadProgress.value = null
+                _photoUploadPreviewUri.value = null
+                onCleanup()
+            }
+        }
+    }
+
+    fun sendVideoMessage(
+        room: ChatRoom,
+        videoUri: Uri,
+        caption: String = "",
+        onCleanup: () -> Unit = {},
+        onSent: () -> Unit = {}
+    ) {
+        if (_photoUploadProgress.value != null) return
+        stopTyping(room)
+        viewModelScope.launch {
+            _actionError.value = null
+            _photoUploadPreviewUri.value = videoUri.toString()
+            _photoUploadProgress.value = 0.08f
+            try {
+                val result = repository.sendRoomVideoMessage(
+                    room = room,
+                    videoUri = videoUri,
+                    rawCaption = caption,
+                    onProgress = { progress ->
+                        _photoUploadProgress.value = progress
+                    }
+                )
+                result.onSuccess {
+                    onSent()
+                }.onFailure { err ->
+                    _actionError.value = err.localizedMessage ?: "Failed to send video."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _actionError.value = e.localizedMessage ?: "Could not process selected video."
             } finally {
                 _photoUploadProgress.value = null
                 _photoUploadPreviewUri.value = null

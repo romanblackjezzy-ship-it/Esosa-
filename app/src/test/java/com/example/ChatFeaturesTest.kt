@@ -30,7 +30,7 @@ import com.example.ui.screens.ActiveCallOverlay
 import com.example.ui.screens.CallsScreen
 import com.example.ui.screens.ChatInfoInspectorPanel
 import com.example.ui.screens.MessagesScreen
-import com.example.ui.screens.TelegramCreateChatDialog
+import com.example.ui.components.NewChatDialog
 import com.example.ui.theme.EsosaTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -152,12 +152,13 @@ class ChatFeaturesTest {
 
         composeTestRule.setContent {
             EsosaTheme {
-                TelegramCreateChatDialog(
+                NewChatDialog(
                     isBusy = false,
                     onDismiss = {},
                     onConfirm = { title, topic, kind ->
                         confirmed = Triple(title, topic, kind)
-                    }
+                    },
+                    onJoinByCode = {}
                 )
             }
         }

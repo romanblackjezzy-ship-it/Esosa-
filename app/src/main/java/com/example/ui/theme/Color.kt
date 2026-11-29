@@ -2,67 +2,78 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Esosa Brand Core Identity (Deep Ocean Cobalt + Emerald Mint + Signal Slate)
-val EsosaPrimaryBlue = Color(0xFF1F7FE0)
-val EsosaPrimaryDeep = Color(0xFF135CB3)
+// Esosa Brand Core Identity
+val EsosaPrimaryBlue = Color(0xFF0095F6)
+val EsosaPrimaryDeep = Color(0xFF0074CC)
 val EsosaPrimaryLight = Color(0xFF60AFFF)
 val EsosaSecondaryMint = Color(0xFF14B8A6)
 val EsosaSecondaryDeep = Color(0xFF0F766E)
 val EsosaSecondaryLight = Color(0xFF5EEAD4)
 
-val TelegramAzure = EsosaPrimaryBlue
-val TelegramAzureDeep = EsosaPrimaryDeep
-val TelegramAzureLight = EsosaPrimaryLight
 val EsosaEmerald = EsosaSecondaryMint
 val EsosaOnlineGreen = Color(0xFF22C55E)
 val EsosaCallEndRed = Color(0xFFE53935)
 val EsosaCallAcceptGreen = Color(0xFF16A34A)
-val EsosaCallDarkSurface = Color(0xFF0B1320)
-val EsosaCallDarkSurfaceAlt = Color(0xFF162235)
+val EsosaCallDarkSurface = Color(0xFF0B0D14)
+val EsosaCallDarkSurfaceAlt = Color(0xFF171A29)
 val EsosaWarningAmber = Color(0xFFF59E0B)
 val EsosaWarningAmberDark = Color(0xFFFBBF24)
 
-// Day Palette
-val TelegramHeaderDay = Color(0xFF1B5CA8)
-val TelegramOnHeaderDay = Color(0xFFFFFFFF)
-val TelegramCanvasDay = Color(0xFFD9E6F2)
-val TelegramPatternDay = Color(0xFFB3CCE2)
-val TelegramOutgoingDay = Color(0xFFDDF3E4)
-val TelegramOnOutgoingDay = Color(0xFF11181C)
-val TelegramIncomingDay = Color(0xFFFFFFFF)
-val TelegramOnIncomingDay = Color(0xFF11181C)
-val TelegramOutgoingMetaDay = Color(0xFF2F855A)
-val TelegramCheckTintDay = Color(0xFF1D9BF0)
-val TelegramDatePillDay = Color(0x6627425B)
-val TelegramUnreadBadgeDay = EsosaPrimaryBlue
-val TelegramPinnedTintDay = Color(0xFF7B8B9C)
-val TelegramSurfaceDay = Color(0xFFFFFFFF)
-val TelegramSurfaceSecondaryDay = Color(0xFFF3F6FA)
-val TelegramSurfaceHighestDay = Color(0xFFE5ECF4)
-val TelegramDividerDay = Color(0xFFE6ECF2)
-val TelegramTextPrimaryDay = Color(0xFF111922)
-val TelegramTextSecondaryDay = Color(0xFF64748B)
+// Direct Messages Palette - Light Mode
+val DmCanvasLight = Color(0xFFFFFFFF)
+val DmTopBarLight = Color(0xFFFFFFFF)
+val DmOnTopBarLight = Color(0xFF0F0F0F)
+val DmOnTopBarMutedLight = Color(0xFF737373)
+val DmSurfaceLight = Color(0xFFFFFFFF)
+val DmSurfaceSecondaryLight = Color(0xFFF3F4F6)
+val DmSurfaceHighestLight = Color(0xFFE5E7EB)
+val DmDividerLight = Color(0xFFEFEFEF)
+val DmTextPrimaryLight = Color(0xFF0F0F0F)
+val DmTextSecondaryLight = Color(0xFF737373)
+val DmIncomingBubbleLight = Color(0xFFEFEFEF)
+val DmOnIncomingBubbleLight = Color(0xFF0F0F0F)
+val DmIncomingMetaLight = Color(0xFF737373)
+val DmOutgoingGradientStartLight = Color(0xFF7C3AED)
+val DmOutgoingGradientMidLight = Color(0xFF5B51D8)
+val DmOutgoingGradientEndLight = Color(0xFF3797EF)
+val DmOutgoingBubbleLight = Color(0xFF5B51D8)
+val DmOnOutgoingBubbleLight = Color(0xFFFFFFFF)
+val DmOutgoingMetaLight = Color(0xFF737373)
+val DmDatePillLight = Color(0x0D000000)
+val DmComposerInputLight = Color(0xFFF3F4F6)
+val DmComposerBorderLight = Color(0xFFE5E7EB)
+val DmReactionPillLight = Color(0xFFFFFFFF)
+val DmReactionPillBorderLight = Color(0xFFE5E7EB)
 
-// Night Palette
-val TelegramHeaderNight = Color(0xFF172230)
-val TelegramOnHeaderNight = Color(0xFFFFFFFF)
-val TelegramCanvasNight = Color(0xFF0C131D)
-val TelegramPatternNight = Color(0xFF19283B)
-val TelegramOutgoingNight = Color(0xFF1F4B7A)
-val TelegramOnOutgoingNight = Color(0xFFF5F8FC)
-val TelegramIncomingNight = Color(0xFF162230)
-val TelegramOnIncomingNight = Color(0xFFF2F6FA)
-val TelegramOutgoingMetaNight = Color(0xFF9AC5F4)
-val TelegramCheckTintNight = Color(0xFF60AFFF)
-val TelegramDatePillNight = Color(0x99111B27)
-val TelegramUnreadBadgeNight = Color(0xFF3A92EC)
-val TelegramPinnedTintNight = Color(0xFF6C8196)
-val TelegramSurfaceNight = Color(0xFF111A24)
-val TelegramSurfaceSecondaryNight = Color(0xFF182433)
-val TelegramSurfaceHighestNight = Color(0xFF223347)
-val TelegramDividerNight = Color(0xFF1D2A3A)
-val TelegramTextPrimaryNight = Color(0xFFF1F5F9)
-val TelegramTextSecondaryNight = Color(0xFF8B9EB3)
+// Direct Messages Palette - Dark Mode
+val DmCanvasDark = Color(0xFF000000)
+val DmTopBarDark = Color(0xFF000000)
+val DmOnTopBarDark = Color(0xFFF5F5F5)
+val DmOnTopBarMutedDark = Color(0xFFA8A8A8)
+val DmSurfaceDark = Color(0xFF000000)
+val DmSurfaceSecondaryDark = Color(0xFF1C1C1E)
+val DmSurfaceHighestDark = Color(0xFF2C2C2E)
+val DmDividerDark = Color(0xFF262626)
+val DmTextPrimaryDark = Color(0xFFF5F5F5)
+val DmTextSecondaryDark = Color(0xFFA8A8A8)
+val DmIncomingBubbleDark = Color(0xFF262626)
+val DmOnIncomingBubbleDark = Color(0xFFF5F5F5)
+val DmIncomingMetaDark = Color(0xFFA8A8A8)
+val DmOutgoingGradientStartDark = Color(0xFF8B5CF6)
+val DmOutgoingGradientMidDark = Color(0xFF6366F1)
+val DmOutgoingGradientEndDark = Color(0xFF3797EF)
+val DmOutgoingBubbleDark = Color(0xFF6366F1)
+val DmOnOutgoingBubbleDark = Color(0xFFFFFFFF)
+val DmOutgoingMetaDark = Color(0xFFA8A8A8)
+val DmDatePillDark = Color(0x22FFFFFF)
+val DmComposerInputDark = Color(0xFF262626)
+val DmComposerBorderDark = Color(0xFF3A3A3C)
+val DmReactionPillDark = Color(0xFF262626)
+val DmReactionPillBorderDark = Color(0xFF3A3A3C)
+
+// Shared DM Accents
+val DmAccentBlue = Color(0xFF0095F6)
+val DmPinnedTint = Color(0xFF8E8E93)
 
 // Glassmorphism Tokens (Day & Night)
 val EsosaGlassBackdropDay = Color(0x7A0B1829)
@@ -81,27 +92,10 @@ val EsosaGlassInnerCardNight = Color(0x731F3248)
 val EsosaGlassGlowPrimaryNight = Color(0x4760AFFF)
 val EsosaGlassGlowSecondaryNight = Color(0x3D14B8A6)
 
-// Wallpaper Variant Tokens
-val WallpaperOceanicDay = Color(0xFFCDE2F7)
-val WallpaperOceanicPatternDay = Color(0xFF9AC2EA)
-val WallpaperOceanicNight = Color(0xFF0B1C31)
-val WallpaperOceanicPatternNight = Color(0xFF173355)
-
-val WallpaperBotanicalDay = Color(0xFFD5EBE1)
-val WallpaperBotanicalPatternDay = Color(0xFFA4D1BC)
-val WallpaperBotanicalNight = Color(0xFF0D211B)
-val WallpaperBotanicalPatternNight = Color(0xFF1A3A30)
-
-val WallpaperMidnightDay = Color(0xFFDBDDF0)
-val WallpaperMidnightPatternDay = Color(0xFFB3B7DC)
-val WallpaperMidnightNight = Color(0xFF131326)
-val WallpaperMidnightPatternNight = Color(0xFF232345)
-
 // Error & Accent Colors
-val TelegramError = Color(0xFFE53935)
-val TelegramErrorContainerLight = Color(0xFFFFEBEE)
-val TelegramErrorContainerDark = Color(0xFF54171A)
-val TelegramTealAccent = EsosaSecondaryMint
+val EsosaError = Color(0xFFE53935)
+val EsosaErrorContainerLight = Color(0xFFFFEBEE)
+val EsosaErrorContainerDark = Color(0xFF54171A)
 
 // Instagram-inspired Esosa Light Tokens
 val InstagramWhite = Color(0xFFFFFFFF)
@@ -129,12 +123,18 @@ val InstagramStoryGradient = listOf(
 )
 
 // Vibrant circular avatar pairs (top gradient color -> bottom gradient color)
-val TelegramAvatarPairs: List<Pair<Color, Color>> = listOf(
-    Color(0xFF38A3F1) to Color(0xFF1B6EC8),
+val EsosaAvatarPairs: List<Pair<Color, Color>> = listOf(
+    Color(0xFF7C3AED) to Color(0xFF3797EF),
     Color(0xFF34D399) to Color(0xFF059669),
     Color(0xFFFF9F43) to Color(0xFFE15F1F),
     Color(0xFFA78BFA) to Color(0xFF6D28D9),
     Color(0xFFFB7185) to Color(0xFFBE123C),
     Color(0xFF2DD4BF) to Color(0xFF0F766E),
-    Color(0xFFFBBF24) to Color(0xFFD97706)
+    Color(0xFF38A3F1) to Color(0xFF1B6EC8)
 )
+
+val TelegramAvatarPairs = EsosaAvatarPairs
+val TelegramAzure = EsosaPrimaryBlue
+val TelegramAzureDeep = EsosaPrimaryDeep
+val TelegramAzureLight = EsosaPrimaryLight
+

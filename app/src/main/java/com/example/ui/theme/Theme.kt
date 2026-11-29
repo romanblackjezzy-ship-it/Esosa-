@@ -21,13 +21,21 @@ import com.example.data.model.AppThemeMode
 import com.example.data.model.ChatWallpaper
 
 @Immutable
-data class TelegramColors(
+data class EsosaDmColors(
     val isDark: Boolean,
     val topBarContainer: Color,
     val onTopBar: Color,
     val onTopBarMuted: Color,
     val chatCanvas: Color,
-    val patternTint: Color,
+    val surface: Color,
+    val surfaceSecondary: Color,
+    val surfaceHighest: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val accentBlue: Color,
+    val outgoingGradientStart: Color,
+    val outgoingGradientMid: Color,
+    val outgoingGradientEnd: Color,
     val outgoingBubble: Color,
     val onOutgoingBubble: Color,
     val outgoingMeta: Color,
@@ -43,6 +51,10 @@ data class TelegramColors(
     val divider: Color,
     val composerBar: Color,
     val composerInput: Color,
+    val composerBorder: Color,
+    val cameraButtonBg: Color,
+    val reactionPill: Color,
+    val reactionPillBorder: Color,
     val sendFab: Color,
     val onSendFab: Color,
     val onlineDot: Color,
@@ -95,84 +107,110 @@ private val EsosaDarkGlassTokens = EsosaGlassColors(
     successAccent = EsosaSecondaryLight
 )
 
-private val TelegramLightTokens = TelegramColors(
+private val DmLightTokens = EsosaDmColors(
     isDark = false,
-    topBarContainer = Color(0xFFFFFFFF),
-    onTopBar = Color(0xFF000000),
-    onTopBarMuted = Color(0xFF737373),
-    chatCanvas = Color(0xFFFFFFFF),
-    patternTint = Color.Transparent,
-    outgoingBubble = Color(0xFF3797EF),
-    onOutgoingBubble = Color(0xFFFFFFFF),
-    outgoingMeta = Color(0xCCFFFFFF),
-    checkTint = Color(0xFFFFFFFF),
-    incomingBubble = Color(0xFFEFEFEF),
-    onIncomingBubble = Color(0xFF000000),
-    incomingMeta = Color(0xFF737373),
-    datePillContainer = Color(0x0F000000),
-    onDatePill = Color(0xFF737373),
-    unreadBadge = Color(0xFF0095F6),
+    topBarContainer = DmTopBarLight,
+    onTopBar = DmOnTopBarLight,
+    onTopBarMuted = DmOnTopBarMutedLight,
+    chatCanvas = DmCanvasLight,
+    surface = DmSurfaceLight,
+    surfaceSecondary = DmSurfaceSecondaryLight,
+    surfaceHighest = DmSurfaceHighestLight,
+    textPrimary = DmTextPrimaryLight,
+    textSecondary = DmTextSecondaryLight,
+    accentBlue = DmAccentBlue,
+    outgoingGradientStart = DmOutgoingGradientStartLight,
+    outgoingGradientMid = DmOutgoingGradientMidLight,
+    outgoingGradientEnd = DmOutgoingGradientEndLight,
+    outgoingBubble = DmOutgoingBubbleLight,
+    onOutgoingBubble = DmOnOutgoingBubbleLight,
+    outgoingMeta = DmOutgoingMetaLight,
+    checkTint = DmAccentBlue,
+    incomingBubble = DmIncomingBubbleLight,
+    onIncomingBubble = DmOnIncomingBubbleLight,
+    incomingMeta = DmIncomingMetaLight,
+    datePillContainer = DmDatePillLight,
+    onDatePill = DmTextSecondaryLight,
+    unreadBadge = DmAccentBlue,
     onUnreadBadge = Color.White,
-    pinnedTint = Color(0xFF737373),
-    divider = Color(0xFFEFEFEF),
-    composerBar = Color(0xFFFFFFFF),
-    composerInput = Color(0xFFEFEFEF),
-    sendFab = Color(0xFF0095F6),
+    pinnedTint = DmPinnedTint,
+    divider = DmDividerLight,
+    composerBar = DmSurfaceLight,
+    composerInput = DmComposerInputLight,
+    composerBorder = DmComposerBorderLight,
+    cameraButtonBg = DmAccentBlue,
+    reactionPill = DmReactionPillLight,
+    reactionPillBorder = DmReactionPillBorderLight,
+    sendFab = DmAccentBlue,
     onSendFab = Color.White,
-    onlineDot = Color(0xFF22C55E),
+    onlineDot = EsosaOnlineGreen,
     callDarkSurface = EsosaCallDarkSurface,
     callDarkSurfaceAlt = EsosaCallDarkSurfaceAlt,
     callAcceptGreen = EsosaCallAcceptGreen,
     callEndRed = EsosaCallEndRed
 )
 
-private val TelegramDarkTokens = TelegramColors(
+private val DmDarkTokens = EsosaDmColors(
     isDark = true,
-    topBarContainer = Color(0xFF000000),
-    onTopBar = Color(0xFFFFFFFF),
-    onTopBarMuted = Color(0xFFA8A8A8),
-    chatCanvas = Color(0xFF000000),
-    patternTint = Color.Transparent,
-    outgoingBubble = Color(0xFF3797EF),
-    onOutgoingBubble = Color(0xFFFFFFFF),
-    outgoingMeta = Color(0xCCFFFFFF),
-    checkTint = Color(0xFF60AFFF),
-    incomingBubble = Color(0xFF262626),
-    onIncomingBubble = Color(0xFFF5F5F5),
-    incomingMeta = Color(0xFFA8A8A8),
-    datePillContainer = Color(0x22FFFFFF),
-    onDatePill = Color(0xFFA8A8A8),
-    unreadBadge = Color(0xFF0095F6),
+    topBarContainer = DmTopBarDark,
+    onTopBar = DmOnTopBarDark,
+    onTopBarMuted = DmOnTopBarMutedDark,
+    chatCanvas = DmCanvasDark,
+    surface = DmSurfaceDark,
+    surfaceSecondary = DmSurfaceSecondaryDark,
+    surfaceHighest = DmSurfaceHighestDark,
+    textPrimary = DmTextPrimaryDark,
+    textSecondary = DmTextSecondaryDark,
+    accentBlue = DmAccentBlue,
+    outgoingGradientStart = DmOutgoingGradientStartDark,
+    outgoingGradientMid = DmOutgoingGradientMidDark,
+    outgoingGradientEnd = DmOutgoingGradientEndDark,
+    outgoingBubble = DmOutgoingBubbleDark,
+    onOutgoingBubble = DmOnOutgoingBubbleDark,
+    outgoingMeta = DmOutgoingMetaDark,
+    checkTint = EsosaPrimaryLight,
+    incomingBubble = DmIncomingBubbleDark,
+    onIncomingBubble = DmOnIncomingBubbleDark,
+    incomingMeta = DmIncomingMetaDark,
+    datePillContainer = DmDatePillDark,
+    onDatePill = DmTextSecondaryDark,
+    unreadBadge = DmAccentBlue,
     onUnreadBadge = Color.White,
-    pinnedTint = Color(0xFFA8A8A8),
-    divider = Color(0xFF262626),
-    composerBar = Color(0xFF000000),
-    composerInput = Color(0xFF262626),
-    sendFab = Color(0xFF0095F6),
+    pinnedTint = DmPinnedTint,
+    divider = DmDividerDark,
+    composerBar = DmSurfaceDark,
+    composerInput = DmComposerInputDark,
+    composerBorder = DmComposerBorderDark,
+    cameraButtonBg = DmAccentBlue,
+    reactionPill = DmReactionPillDark,
+    reactionPillBorder = DmReactionPillBorderDark,
+    sendFab = DmAccentBlue,
     onSendFab = Color.White,
-    onlineDot = Color(0xFF22C55E),
+    onlineDot = EsosaOnlineGreen,
     callDarkSurface = EsosaCallDarkSurface,
     callDarkSurfaceAlt = EsosaCallDarkSurfaceAlt,
     callAcceptGreen = EsosaCallAcceptGreen,
     callEndRed = EsosaCallEndRed
 )
+
+val LocalDmColors = staticCompositionLocalOf { DmLightTokens }
+val LocalEsosaGlassColors = staticCompositionLocalOf { EsosaLightGlassTokens }
 
 fun wallpaperCanvasAndPattern(wallpaper: ChatWallpaper, isDark: Boolean): Pair<Color, Color> {
-    return when (wallpaper) {
-        ChatWallpaper.CLASSIC -> if (isDark) Color(0xFF000000) to Color.Transparent else Color(0xFFFFFFFF) to Color.Transparent
-        ChatWallpaper.OCEANIC -> if (isDark) WallpaperOceanicNight to WallpaperOceanicPatternNight else WallpaperOceanicDay to WallpaperOceanicPatternDay
-        ChatWallpaper.BOTANICAL -> if (isDark) WallpaperBotanicalNight to WallpaperBotanicalPatternNight else WallpaperBotanicalDay to WallpaperBotanicalPatternDay
-        ChatWallpaper.MIDNIGHT -> if (isDark) WallpaperMidnightNight to WallpaperMidnightPatternNight else WallpaperMidnightDay to WallpaperMidnightPatternDay
-    }
+    return if (isDark) Color(0xFF000000) to Color.Transparent else Color(0xFFFFFFFF) to Color.Transparent
 }
 
-val LocalTelegramColors = staticCompositionLocalOf { TelegramLightTokens }
-val LocalEsosaGlassColors = staticCompositionLocalOf { EsosaLightGlassTokens }
+val MaterialTheme.dmColors: EsosaDmColors
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalDmColors.current
+
+typealias TelegramColors = EsosaDmColors
 
 val MaterialTheme.telegramColors: TelegramColors
     @Composable
     @ReadOnlyComposable
-    get() = LocalTelegramColors.current
+    get() = LocalDmColors.current
 
 val MaterialTheme.esosaGlassColors: EsosaGlassColors
     @Composable
@@ -207,7 +245,7 @@ private val EsosaDarkColorScheme = darkColorScheme(
     outlineVariant = Color(0xFF262626),
     error = InstagramHeartRed,
     onError = Color.White,
-    errorContainer = TelegramErrorContainerDark,
+    errorContainer = EsosaErrorContainerDark,
     onErrorContainer = Color(0xFFFFD8D6)
 )
 
@@ -239,7 +277,7 @@ private val EsosaLightColorScheme = lightColorScheme(
     outlineVariant = InstagramHairline,
     error = InstagramHeartRed,
     onError = Color.White,
-    errorContainer = TelegramErrorContainerLight,
+    errorContainer = EsosaErrorContainerLight,
     onErrorContainer = Color(0xFF6B0B10)
 )
 
@@ -261,7 +299,7 @@ fun EsosaTheme(
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) EsosaDarkColorScheme else EsosaLightColorScheme
-    val telegramTokens = if (darkTheme) TelegramDarkTokens else TelegramLightTokens
+    val dmTokens = if (darkTheme) DmDarkTokens else DmLightTokens
     val glassTokens = if (darkTheme) EsosaDarkGlassTokens else EsosaLightGlassTokens
 
     val view = LocalView.current
@@ -277,7 +315,7 @@ fun EsosaTheme(
     }
 
     CompositionLocalProvider(
-        LocalTelegramColors provides telegramTokens,
+        LocalDmColors provides dmTokens,
         LocalEsosaGlassColors provides glassTokens
     ) {
         MaterialTheme(
