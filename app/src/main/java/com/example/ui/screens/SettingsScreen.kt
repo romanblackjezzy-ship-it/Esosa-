@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.example.data.media.CameraPhotoHelper
 import com.example.data.media.ImageCompressionPreset
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,16 +15,26 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+import com.example.data.model.SocialFormatters
+import com.example.data.model.SocialStory
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -31,6 +42,7 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Help
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
@@ -138,6 +150,8 @@ fun SettingsScreen(
     postReports: List<PostReport> = emptyList(),
     onDismissPostReport: (PostReport) -> Unit = {},
     onRemoveReportedPost: (PostReport) -> Unit = {},
+    archivedStories: List<SocialStory> = emptyList(),
+    onOpenArchivedStory: (SocialStory) -> Unit = {},
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -150,6 +164,7 @@ fun SettingsScreen(
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
+    var showArchiveDialog by remember { mutableStateOf(false) }
     var hasOsPermission by remember { mutableStateOf(notificationManager.hasNotificationPermission()) }
     var testStatus by remember { mutableStateOf<String?>(null) }
 
@@ -343,6 +358,13 @@ fun SettingsScreen(
             ) {
                 Column {
                     SettingsRowItem(
+                        icon = Icons.Outlined.History,
+                        title = "Archive",
+                        subtitle = "${archivedStories.size} archived & expired stories",
+                        onClick = { showArchiveDialog = true }
+                    )
+                    HorizontalDivider(thickness = 0.5.dp, color = InstagramHairline)
+                    SettingsRowItem(
                         icon = Icons.Filled.Notifications,
                         title = "Notifications",
                         subtitle = "Push notifications & alerts",
@@ -360,8 +382,24 @@ fun SettingsScreen(
                         icon = Icons.Filled.Palette,
                         title = "Appearance & Theme",
                         subtitle = userProfile.themeMode.label,
+                        testTag = "settings_theme_row",
                         onClick = { showThemeDialog = true }
                     )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AppThemeMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = userProfile.themeMode == mode,
+                                onClick = { onUpdateThemeMode(mode) },
+                                label = { Text(mode.label) },
+                                modifier = Modifier.testTag("theme_mode_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
                     HorizontalDivider(thickness = 0.5.dp, color = InstagramHairline)
                     SettingsRowItem(
                         icon = Icons.Filled.Language,
@@ -427,6 +465,7 @@ fun SettingsScreen(
                         icon = Icons.Filled.Lock,
                         title = "Two-step verification",
                         subtitle = if (userProfile.twoStepPinEnabled) "PIN Lock Active" else "Off",
+                        testTag = "settings_two_step_row",
                         onClick = { showPinDialog = true }
                     )
                     HorizontalDivider(thickness = 0.5.dp, color = InstagramHairline)
@@ -434,6 +473,7 @@ fun SettingsScreen(
                         icon = Icons.Filled.Devices,
                         title = "Login activity & Active sessions",
                         subtitle = "${activeSessions.size} device(s) connected",
+                        testTag = "settings_sessions_row",
                         onClick = { showSessionsDialog = true }
                     )
                 }
@@ -590,101 +630,140 @@ fun SettingsScreen(
 
     // Two-Step PIN Dialog
     if (showPinDialog) {
-        var pinInput by remember { mutableStateOf(userProfile.twoStepPin) }
-        AlertDialog(
-            onDismissRequest = { showPinDialog = false },
-            title = { Text("Two-Step Verification") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Protect your account with a secure PIN lock.")
-                    OutlinedTextField(
-                        value = pinInput,
-                        onValueChange = { pinInput = it },
-                        label = { Text("Security PIN") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onSetTwoStepPin(pinInput.isNotBlank(), pinInput)
-                        showPinDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = InstagramBlue)
-                ) {
-                    Text("Save PIN", color = Color.White)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    onSetTwoStepPin(false, "")
-                    showPinDialog = false
-                }) {
-                    Text("Disable PIN")
-                }
+        TwoStepPinDialog(
+            currentlyEnabled = userProfile.twoStepPinEnabled,
+            onDismiss = { showPinDialog = false },
+            onSave = { enabled, pin ->
+                onSetTwoStepPin(enabled, pin)
+                showPinDialog = false
             }
         )
     }
 
     // Active Sessions Dialog
     if (showSessionsDialog) {
-        AlertDialog(
-            onDismissRequest = { showSessionsDialog = false },
-            title = { Text("Active Sessions") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (activeSessions.isEmpty()) {
-                        Text("No active sessions recorded.")
-                    } else {
-                        activeSessions.forEach { session ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(session.deviceName, fontWeight = FontWeight.Bold)
-                                    Text(session.lastActiveLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                if (!session.isCurrent) {
-                                    TextButton(onClick = { onTerminateSession(session.id) }) {
-                                        Text("Log out", color = InstagramHeartRed)
-                                    }
-                                } else {
-                                    Text("This device", style = MaterialTheme.typography.labelSmall, color = InstagramBlue)
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSessionsDialog = false }) { Text("Close") }
-            }
+        ActiveSessionsDialog(
+            sessions = activeSessions,
+            onDismiss = { showSessionsDialog = false },
+            onTerminateSession = onTerminateSession,
+            onTerminateAllOthers = onTerminateAllOtherSessions
         )
     }
 
     // Blocked Users Dialog
     if (showBlockedDialog) {
+        BlockedUsersDialog(
+            blockedRooms = blockedRooms,
+            onDismiss = { showBlockedDialog = false },
+            onUnblock = onUnblockRoom
+        )
+    }
+
+    // Stories Archive Dialog (private tab to view & playback expired stories)
+    if (showArchiveDialog) {
         AlertDialog(
-            onDismissRequest = { showBlockedDialog = false },
-            title = { Text("Blocked Accounts") },
+            onDismissRequest = { showArchiveDialog = false },
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.History,
+                        contentDescription = "Stories Archive",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text("Stories Archive", fontWeight = FontWeight.Bold)
+                }
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (blockedRooms.isEmpty()) {
-                        Text("No blocked accounts.")
-                    } else {
-                        blockedRooms.forEach { room ->
+                if (archivedStories.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.History,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.size(48.dp)
+                        )
+                        Text(
+                            text = "No archived stories",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Stories you share will appear here after they expire, only you can see them.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(archivedStories.chunked(3)) { rowStories ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text(room.title, fontWeight = FontWeight.Bold)
-                                TextButton(onClick = { onUnblockRoom(room.id) }) {
-                                    Text("Unblock", color = InstagramBlue)
+                                rowStories.forEach { story ->
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .aspectRatio(0.68f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color(0xFF222228))
+                                            .clickable {
+                                                showArchiveDialog = false
+                                                onOpenArchivedStory(story)
+                                            }
+                                            .testTag("archived_story_card_${story.id}")
+                                    ) {
+                                        if (story.imageUrl.isNotBlank()) {
+                                            AsyncImage(
+                                                model = story.imageUrl,
+                                                contentDescription = story.caption,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(
+                                                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                            listOf(Color(0xFF833AB4), Color(0xFFFD1D1D))
+                                                        )
+                                                    )
+                                            )
+                                        }
+                                        Surface(
+                                            color = Color.Black.copy(alpha = 0.65f),
+                                            shape = RoundedCornerShape(4.dp),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .padding(4.dp)
+                                        ) {
+                                            Text(
+                                                text = SocialFormatters.formatArchiveDate(story.createdAtMillis),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                repeat(3 - rowStories.size) {
+                                    Spacer(Modifier.weight(1f))
                                 }
                             }
                         }
@@ -692,7 +771,12 @@ fun SettingsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showBlockedDialog = false }) { Text("Close") }
+                TextButton(
+                    onClick = { showArchiveDialog = false },
+                    modifier = Modifier.testTag("close_archive_dialog")
+                ) {
+                    Text("Close")
+                }
             }
         )
     }
@@ -722,11 +806,13 @@ private fun SettingsRowItem(
     title: String,
     subtitle: String,
     titleColor: Color = Color.Unspecified,
+    testTag: String = "",
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (testTag.isNotBlank()) Modifier.testTag(testTag) else Modifier)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,

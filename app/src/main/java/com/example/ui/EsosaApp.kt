@@ -1165,6 +1165,8 @@ private fun EsosaSocialShell(
                                     postReports = postReports,
                                     onDismissPostReport = { report -> socialViewModel.dismissPostReport(report) },
                                     onRemoveReportedPost = { report -> socialViewModel.removeReportedPost(report) },
+                                    archivedStories = archivedStories,
+                                    onOpenArchivedStory = { story -> activeArchiveStoryId = story.id },
                                     modifier = Modifier.weight(1f)
                                 )
                             }

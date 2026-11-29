@@ -27,19 +27,25 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.automirrored.outlined.Send
@@ -49,10 +55,12 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.EmojiEmotions
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -81,6 +89,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -98,6 +107,7 @@ import com.example.data.model.SocialStory
 import com.example.data.model.StoryReactions
 import com.example.data.model.StoryReply
 import com.example.ui.theme.InstagramBlue
+import com.example.ui.theme.InstagramHeartRed
 import com.example.ui.theme.InstagramStoryGradient
 import com.example.ui.theme.TelegramAvatarPairs
 import kotlinx.coroutines.delay
@@ -446,14 +456,31 @@ fun SocialStoryViewerDialog(
                 }
             }
 
+            val context = LocalContext.current
+            val navBarResId = remember(context) {
+                context.resources.getIdentifier("navigation_bar_height", "dimen", "android")
+            }
+            val systemNavBarHeightDp = remember(context, navBarResId) {
+                if (navBarResId > 0) {
+                    (context.resources.getDimensionPixelSize(navBarResId) / context.resources.displayMetrics.density).dp
+                } else {
+                    48.dp
+                }
+            }
+            val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val systemBarsBottom = WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
+            val safeBottomPadding = maxOf(systemNavBarHeightDp + 16.dp, navBarBottom + 16.dp, systemBarsBottom + 16.dp, 72.dp)
+            val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+            val effectiveBottomPadding = if (imeBottom > 20.dp) 8.dp else safeBottomPadding
+
             // Top Chrome + Bottom Reply & Emoji Reaction Overlay
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .navigationBarsPadding()
                     .imePadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = 12.dp)
+                    .padding(top = 10.dp, bottom = effectiveBottomPadding)
             ) {
                 // Multi-segment Progress Bars at the Top
                 Row(
@@ -832,42 +859,45 @@ fun SocialStoryViewerDialog(
                 }
 
                 if (!isArchiveMode) {
-                    // Floating Glassmorphic Emoji Reaction Tray
-                    AnimatedVisibility(
-                        visible = showEmojiTray,
-                        enter = fadeIn() + slideInVertically { it / 2 } + scaleIn(initialScale = 0.94f),
-                        exit = fadeOut() + slideOutVertically { it / 2 } + scaleOut(targetScale = 0.94f),
-                        modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .padding(bottom = 10.dp)
-                    ) {
+                    // Quick Emoji Reaction Tray (Compact and floating right above reply input)
+                    if (showEmojiTray) {
                         FloatingStoryEmojiTray(
                             story = story,
                             currentUid = currentUid,
                             isExpanded = isEmojiTrayExpanded,
                             onToggleExpand = { isEmojiTrayExpanded = !isEmojiTrayExpanded },
-                            onEmojiClick = ::triggerQuickReaction
+                            onEmojiClick = { emoji ->
+                                triggerQuickReaction(emoji)
+                            },
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .padding(bottom = 6.dp)
                         )
                     }
 
-                    // Reply Input Bar + Floating Emoji Tray Toggle
+                    // Reply / Comment Input Bar (Fully visible and fitting the phone screen)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("story_reply_bar"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(24.dp))
-                                .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(24.dp))
-                                .background(Color.Black.copy(alpha = 0.35f))
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(21.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(21.dp))
+                                .background(Color.Black.copy(alpha = 0.5f))
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.CenterStart
                         ) {
                             if (replyDraft.isEmpty()) {
                                 Text(
-                                    text = "Send message to @${story.authorUsername}…",
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                                    color = Color.White.copy(alpha = 0.72f),
+                                    text = if (story.authorId == currentUid) "Reply to story…" else "Send message to @${story.authorUsername}…",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                                    color = Color.White.copy(alpha = 0.75f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -877,7 +907,7 @@ fun SocialStoryViewerDialog(
                                 onValueChange = { if (it.length <= 500) replyDraft = it },
                                 textStyle = TextStyle(
                                     color = Color.White,
-                                    fontSize = 14.sp
+                                    fontSize = 13.5.sp
                                 ),
                                 cursorBrush = SolidColor(InstagramBlue),
                                 singleLine = true,
@@ -888,45 +918,70 @@ fun SocialStoryViewerDialog(
                             )
                         }
 
-                        Spacer(Modifier.width(4.dp))
-
+                        // Emoji Tray Toggle Button
                         IconButton(
                             onClick = { showEmojiTray = !showEmojiTray },
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.45f))
                                 .testTag("story_emoji_tray_toggle")
                         ) {
                             Icon(
-                                imageVector = if (showEmojiTray) {
-                                    Icons.Filled.EmojiEmotions
-                                } else {
-                                    Icons.Outlined.EmojiEmotions
-                                },
-                                contentDescription = if (showEmojiTray) "Hide emoji tray" else "Show emoji tray",
-                                tint = Color.White
+                                imageVector = if (showEmojiTray) Icons.Filled.EmojiEmotions else Icons.Outlined.EmojiEmotions,
+                                contentDescription = if (showEmojiTray) "Hide emoji tray" else "Show emoji reactions",
+                                tint = if (showEmojiTray) Color(0xFFFFD21E) else Color.White,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
 
+                        // Quick Like Heart Button
                         IconButton(
-                            onClick = {
-                                val clean = replyDraft.trim()
-                                if (clean.isNotEmpty()) {
-                                    onSendReply(story, clean)
-                                    sentReactionFeedback = "Sent reply to @${story.authorUsername}"
-                                    replyDraft = ""
-                                    focusManager.clearFocus()
-                                }
-                            },
-                            enabled = replyDraft.isNotBlank(),
+                            onClick = { triggerQuickReaction("❤️") },
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("story_reply_send_button")
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.45f))
+                                .testTag("story_quick_heart_button")
                         ) {
+                            val hasHeart = story.hasReaction(currentUid, "❤️")
                             Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.Send,
-                                contentDescription = "Send story reply",
-                                tint = if (replyDraft.isNotBlank()) Color.White else Color.White.copy(alpha = 0.45f)
+                                imageVector = if (hasHeart) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                contentDescription = "Like story",
+                                tint = if (hasHeart) InstagramHeartRed else Color.White,
+                                modifier = Modifier.size(20.dp)
                             )
+                        }
+
+                        // Send Story Reply Button (animated when text draft is entered)
+                        AnimatedVisibility(
+                            visible = replyDraft.isNotBlank(),
+                            enter = fadeIn() + scaleIn(initialScale = 0.8f),
+                            exit = fadeOut() + scaleOut(targetScale = 0.8f)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    val clean = replyDraft.trim()
+                                    if (clean.isNotEmpty()) {
+                                        onSendReply(story, clean)
+                                        sentReactionFeedback = "Sent reply to @${story.authorUsername}"
+                                        replyDraft = ""
+                                        focusManager.clearFocus()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(InstagramBlue)
+                                    .testTag("story_reply_send_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Send story reply",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -941,24 +996,25 @@ private fun FloatingStoryEmojiTray(
     currentUid: String,
     isExpanded: Boolean,
     onToggleExpand: () -> Unit,
-    onEmojiClick: (String) -> Unit
+    onEmojiClick: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         color = Color(0xD916161B),
-        shape = RoundedCornerShape(28.dp),
-        shadowElevation = 12.dp,
-        modifier = Modifier
-            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(28.dp))
+        shape = RoundedCornerShape(24.dp),
+        shadowElevation = 10.dp,
+        modifier = modifier
+            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
             .animateContentSize()
             .testTag("story_floating_emoji_tray")
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
                 modifier = Modifier
                     .horizontalScroll(rememberScrollState())
                     .testTag("story_quick_reactions_bar")
@@ -975,9 +1031,8 @@ private fun FloatingStoryEmojiTray(
                 IconButton(
                     onClick = onToggleExpand,
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(48.dp)
-                        .padding(4.dp)
+                        .size(36.dp)
+                        .padding(2.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.12f))
                         .testTag("story_floating_tray_expand")
@@ -986,7 +1041,7 @@ private fun FloatingStoryEmojiTray(
                         imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.Add,
                         contentDescription = if (isExpanded) "Show fewer reactions" else "More reactions",
                         tint = Color.White,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
@@ -994,9 +1049,9 @@ private fun FloatingStoryEmojiTray(
             AnimatedVisibility(visible = isExpanded) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                     modifier = Modifier
-                        .padding(top = 6.dp)
+                        .padding(top = 4.dp)
                         .horizontalScroll(rememberScrollState())
                         .testTag("story_extended_reactions_row")
                 ) {
@@ -1033,7 +1088,7 @@ private fun FloatingEmojiPill(
         color = if (isSelected) Color.White.copy(alpha = 0.24f) else Color.Transparent,
         shape = CircleShape,
         modifier = Modifier
-            .defaultMinSize(minWidth = 44.dp, minHeight = 48.dp)
+            .defaultMinSize(minWidth = 36.dp, minHeight = 36.dp)
             .scale(scale)
             .clip(CircleShape)
             .then(
@@ -1052,17 +1107,17 @@ private fun FloatingEmojiPill(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
         ) {
             Text(
                 text = emoji,
-                fontSize = 20.sp
+                fontSize = 18.sp
             )
             if (count > 0) {
                 Text(
                     text = count.toString(),
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
                     color = Color.White
                 )
             }
