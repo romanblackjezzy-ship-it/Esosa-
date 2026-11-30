@@ -6,11 +6,13 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -19,6 +21,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.core.UiState
 import com.example.data.media.CameraPhotoHelper
 import com.example.data.model.CreateFormat
+import com.example.data.model.HashtagHelper
 import com.example.data.model.MediaCropSpec
 import com.example.data.model.PostFilter
 import com.example.data.model.SocialMediaType
@@ -31,6 +34,7 @@ import com.example.ui.theme.EsosaTheme
 import java.io.File
 import java.io.FileOutputStream
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -411,5 +415,191 @@ class InstagramCreateFlowTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("profile_grid_tile_p_carousel").assertIsDisplayed()
         composeTestRule.onNodeWithTag("profile_grid_carousel_badge_p_carousel", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `hashtag helper extracts, deduplicates, adds, and removes hashtags cleanly`() {
+        assertEquals("goldenHour", HashtagHelper.sanitizeTag(" #golden-Hour! "))
+        assertEquals(listOf("travel", "Lagos"), HashtagHelper.extractHashtags("Trip #travel in #Lagos #TRAVEL"))
+
+        val addedFirst = HashtagHelper.addHashtagToCaption("Sunset walk", "photography")
+        assertEquals("Sunset walk #photography", addedFirst)
+
+        // Duplicate differing only by case should not be added twice
+        val deduped = HashtagHelper.addHashtagToCaption(addedFirst, "Photography")
+        assertEquals(addedFirst, deduped)
+
+        val addedSecond = HashtagHelper.addHashtagToCaption(addedFirst, "#sunset_vibes")
+        assertEquals("Sunset walk #photography #sunset_vibes", addedSecond)
+
+        val removed = HashtagHelper.removeHashtagFromCaption(addedSecond, "photography")
+        assertEquals("Sunset walk #sunset_vibes", removed)
+    }
+
+    @Test
+    fun `create post hashtag composer adds custom and suggested hashtags, removes chip, and includes them in caption`() {
+        val testUri = Uri.parse("content://media/external/images/media/77")
+        var publishedCaption = ""
+
+        composeTestRule.setContent {
+            EsosaTheme {
+                InstagramCreateScreen(
+                    initialFormat = CreateFormat.POST,
+                    isPublishing = false,
+                    uploadProgress = null,
+                    actionError = null,
+                    initialSelectedUri = testUri,
+                    onPublishPostOrReel = { _, _, caption, _, _, _, _, _, _, _ ->
+                        publishedCaption = caption
+                    },
+                    onPublishStory = { _, _, _, _, _ -> },
+                    onClearError = {},
+                    onCancel = {}
+                )
+            }
+        }
+
+        // Advance Step 1 -> Step 2 -> Step 3
+        composeTestRule.onNodeWithTag("create_picker_next_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("create_edit_next_button").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("create_caption_input").performTextInput("Evening gallery walk")
+        composeTestRule.onNodeWithTag("create_hashtags_row").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("create_hashtag_input").performScrollTo().performTextInput("streetart")
+        composeTestRule.onNodeWithTag("create_hashtag_add_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("hashtag_chip_streetart").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("hashtag_suggestion_photography").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("hashtag_chip_photography").assertIsDisplayed()
+
+        // Remove custom tag chip and verify suggestion tag remains in caption
+        composeTestRule.onNodeWithTag("hashtag_chip_streetart").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("create_share_button").performClick()
+        composeTestRule.waitForIdle()
+
+        assertTrue(publishedCaption.contains("Evening gallery walk"))
+        assertTrue(publishedCaption.contains("#photography"))
+        assertFalse(publishedCaption.contains("#streetart"))
+    }
+
+    @Test
+    fun `create post preview dialog shows caption, location, and tags and publishes cleanly`() {
+        val testUri = Uri.parse("content://media/external/images/media/88")
+        var publishedCaption = ""
+        var publishedLocation = ""
+        var publishedFilter = PostFilter.NORMAL
+
+        composeTestRule.setContent {
+            EsosaTheme {
+                InstagramCreateScreen(
+                    initialFormat = CreateFormat.POST,
+                    isPublishing = false,
+                    uploadProgress = null,
+                    actionError = null,
+                    authorUsername = "esosa.creator",
+                    authorDisplayName = "Esosa Creator",
+                    initialSelectedUri = testUri,
+                    onPublishPostOrReel = { _, _, caption, location, _, _, _, _, filter, _ ->
+                        publishedCaption = caption
+                        publishedLocation = location
+                        publishedFilter = filter
+                    },
+                    onPublishStory = { _, _, _, _, _ -> },
+                    onClearError = {},
+                    onCancel = {}
+                )
+            }
+        }
+
+        // Advance to Step 2 and apply Vivid filter
+        composeTestRule.onNodeWithTag("create_picker_next_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("create_filter_strip")
+            .performScrollTo()
+            .performScrollToNode(hasTestTag("create_filter_vivid"))
+        composeTestRule.onNodeWithTag("create_filter_vivid").performClick()
+        composeTestRule.onNodeWithTag("create_edit_next_button").performClick()
+        composeTestRule.waitForIdle()
+
+        // Fill caption + location in Step 3
+        composeTestRule.onNodeWithTag("create_caption_input").performScrollTo().performTextInput("Preview test #vivid")
+        composeTestRule.onNodeWithTag("create_location_row").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("location_suggestion_Tokyo").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        // Open Preview Post dialog and publish from dialog
+        composeTestRule.onNodeWithTag("create_preview_post_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("create_post_preview_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithText("esosa.creator").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("preview_location_text").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("preview_dialog_publish_button").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals("Preview test #vivid", publishedCaption)
+        assertEquals("Tokyo", publishedLocation)
+        assertEquals(PostFilter.VIVID, publishedFilter)
+    }
+
+    @Test
+    fun `create video post renders video preview controls and publishes with isVideo true`() {
+        val videoUri = Uri.parse("content://media/external/video/media/99")
+        var publishedUris = emptyList<Uri>()
+        var publishedIsVideo = false
+        var publishedAudio = ""
+        var publishedFilter = PostFilter.NORMAL
+
+        composeTestRule.setContent {
+            EsosaTheme {
+                InstagramCreateScreen(
+                    initialFormat = CreateFormat.POST,
+                    isPublishing = false,
+                    uploadProgress = null,
+                    actionError = null,
+                    initialSelectedUri = videoUri,
+                    initialIsVideo = true,
+                    onPublishPostOrReel = { uris, _, _, _, audio, _, isVid, _, filter, _ ->
+                        publishedUris = uris
+                        publishedIsVideo = isVid
+                        publishedAudio = audio
+                        publishedFilter = filter
+                    },
+                    onPublishStory = { _, _, _, _, _ -> },
+                    onClearError = {},
+                    onCancel = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("create_video_preview").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("create_picker_next_button").performClick()
+        composeTestRule.waitForIdle()
+
+        // Apply Noir cover filter on Step 2 -> Step 3
+        composeTestRule.onNodeWithTag("create_filter_strip")
+            .performScrollTo()
+            .performScrollToNode(hasTestTag("create_filter_noir"))
+        composeTestRule.onNodeWithTag("create_filter_noir").performClick()
+        composeTestRule.onNodeWithTag("create_edit_next_button").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("create_audio_input").performScrollTo().performTextInput("Studio synth")
+        composeTestRule.onNodeWithTag("create_share_button").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(listOf(videoUri), publishedUris)
+        assertTrue(publishedIsVideo)
+        assertEquals("Studio synth", publishedAudio)
+        assertEquals(PostFilter.NOIR, publishedFilter)
     }
 }

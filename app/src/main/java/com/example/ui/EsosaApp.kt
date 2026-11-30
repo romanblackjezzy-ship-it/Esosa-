@@ -1291,15 +1291,21 @@ private fun EsosaSocialShell(
                                 )
 
                                 EsosaTab.CREATE -> {
-                                    val suggestedTagUsernames = remember(postsState, followEdges, userProfile.username) {
+                                    val suggestedTagUsernames = remember(
+                                        postsState,
+                                        followEdges,
+                                        publicProfiles,
+                                        userProfile.username
+                                    ) {
                                         val currentHandle = userProfile.username.trim().removePrefix("@")
                                         val fromPosts = (postsState as? UiState.Success)?.data.orEmpty().map { it.authorUsername }
                                         val fromFollows = followEdges.map { it.targetUsername }
-                                        (fromFollows + fromPosts)
+                                        val fromDirectory = publicProfiles.map { it.username }
+                                        (fromFollows + fromPosts + fromDirectory)
                                             .map { it.trim().removePrefix("@") }
                                             .filter { it.isNotBlank() && it != currentHandle }
                                             .distinct()
-                                            .take(15)
+                                            .take(20)
                                     }
                                     InstagramCreateScreen(
                                         initialFormat = createFormat,
@@ -1307,6 +1313,9 @@ private fun EsosaSocialShell(
                                         uploadProgress = socialUploadProgress,
                                         actionError = socialActionError,
                                         suggestedUsernames = suggestedTagUsernames,
+                                        authorUsername = userProfile.username,
+                                        authorDisplayName = userProfile.displayName,
+                                        authorPhotoUrl = userProfile.photoUrl,
                                         onPublishPostOrReel = { uris, type, caption, location, audio, ratio, isVideo, cropSpec, filter, taggedUsernames ->
                                             socialViewModel.publishPostOrReel(
                                                 imageUris = uris,

@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,17 +32,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterNone
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.Tag
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -51,6 +58,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SuggestionChip
@@ -87,13 +95,16 @@ import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.example.data.media.CameraPhotoHelper
 import com.example.data.model.CreateFormat
+import com.example.data.model.HashtagHelper
 import com.example.data.model.MediaCropSpec
 import com.example.data.model.PostFilter
 import com.example.data.model.SocialMediaType
 import com.example.ui.components.CreateCropAndFilterStep
 import com.example.ui.components.CreateMediaPickerStep
 import com.example.ui.components.CreateStep
+import com.example.ui.components.PostPreviewDialog
 import com.example.ui.components.TagPeopleBottomSheet
+import com.example.ui.components.rememberVideoThumbnailBitmap
 import com.example.ui.theme.InstagramBlue
 import com.example.ui.theme.InstagramHairline
 import com.example.ui.theme.InstagramHeartRed
@@ -109,7 +120,34 @@ private val QuickSuggestedLocations = listOf(
     "London",
     "New York",
     "Tokyo",
-    "Paris"
+    "Paris",
+    "Los Angeles",
+    "Toronto",
+    "Seoul",
+    "Dubai",
+    "Berlin"
+)
+
+private val QuickSuggestedPhotoHashtags = listOf(
+    "photography",
+    "dailylife",
+    "goldenhour",
+    "travel",
+    "streetstyle",
+    "art",
+    "creators",
+    "lifestyle"
+)
+
+private val QuickSuggestedVideoHashtags = listOf(
+    "reels",
+    "video",
+    "creators",
+    "behindthescenes",
+    "travel",
+    "music",
+    "vibes",
+    "trending"
 )
 
 @Composable
@@ -119,6 +157,9 @@ fun InstagramCreateScreen(
     uploadProgress: Float?,
     actionError: String?,
     suggestedUsernames: List<String> = emptyList(),
+    authorUsername: String = "you",
+    authorDisplayName: String = "You",
+    authorPhotoUrl: String = "",
     initialSelectedUri: Uri? = null,
     initialSelectedUris: List<Uri> = emptyList(),
     initialIsVideo: Boolean = false,
@@ -175,7 +216,9 @@ fun InstagramCreateScreen(
     var taggedUsernames by remember { mutableStateOf<List<String>>(emptyList()) }
 
     var showTagPeopleSheet by remember { mutableStateOf(false) }
+    var showHashtagsEditor by remember { mutableStateOf(false) }
     var showLocationEditor by remember { mutableStateOf(false) }
+    var showPostPreview by remember { mutableStateOf(false) }
     var cameraTempFile by remember { mutableStateOf<File?>(null) }
     var cameraTempUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCaptureMode by remember { mutableStateOf(PendingCameraCapture.PHOTO) }
@@ -733,18 +776,28 @@ fun InstagramCreateScreen(
                     location = location,
                     audioLabel = audioLabel,
                     taggedUsernames = taggedUsernames,
+                    showHashtagsEditor = showHashtagsEditor,
                     showLocationEditor = showLocationEditor,
                     isPublishing = isPublishing,
+                    uploadProgress = uploadProgress,
                     canShare = canShare,
                     onEditMedia = {
                         currentStep = if (selectedUris.isNotEmpty()) CreateStep.EDIT else CreateStep.PICKER
                     },
                     onCaptionChange = { if (it.length <= 2200) caption = it },
+                    onToggleHashtagsEditor = { showHashtagsEditor = !showHashtagsEditor },
+                    onAddHashtag = { tag ->
+                        caption = HashtagHelper.addHashtagToCaption(caption, tag)
+                    },
+                    onRemoveHashtag = { tag ->
+                        caption = HashtagHelper.removeHashtagFromCaption(caption, tag)
+                    },
                     onOpenTagPeople = { showTagPeopleSheet = true },
                     onRemoveTag = { tag -> taggedUsernames = taggedUsernames.filterNot { it == tag } },
                     onToggleLocationEditor = { showLocationEditor = !showLocationEditor },
                     onLocationChange = { if (it.length <= 80) location = it },
                     onAudioLabelChange = { if (it.length <= 80) audioLabel = it },
+                    onOpenPreview = { showPostPreview = true },
                     onShareClick = ::performShare
                 )
             }
@@ -774,6 +827,29 @@ fun InstagramCreateScreen(
             onDismiss = { showTagPeopleSheet = false }
         )
     }
+
+    if (showPostPreview && (selectedUris.isNotEmpty() || format == CreateFormat.STORY)) {
+        PostPreviewDialog(
+            authorUsername = authorUsername,
+            authorDisplayName = authorDisplayName,
+            authorPhotoUrl = authorPhotoUrl,
+            format = format,
+            mediaUris = selectedUris,
+            isVideo = isVideo,
+            cropSpec = cropSpec,
+            selectedFilter = selectedFilter,
+            caption = caption,
+            location = location,
+            audioLabel = audioLabel,
+            taggedUsernames = taggedUsernames,
+            isPublishing = isPublishing,
+            onEditMedia = {
+                currentStep = if (selectedUris.isNotEmpty()) CreateStep.EDIT else CreateStep.PICKER
+            },
+            onDismiss = { showPostPreview = false },
+            onPublish = ::performShare
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -787,20 +863,29 @@ private fun CreatePostDetailsStep(
     location: String,
     audioLabel: String,
     taggedUsernames: List<String>,
+    showHashtagsEditor: Boolean,
     showLocationEditor: Boolean,
     isPublishing: Boolean,
+    uploadProgress: Float?,
     canShare: Boolean,
     onEditMedia: () -> Unit,
     onCaptionChange: (String) -> Unit,
+    onToggleHashtagsEditor: () -> Unit,
+    onAddHashtag: (String) -> Unit,
+    onRemoveHashtag: (String) -> Unit,
     onOpenTagPeople: () -> Unit,
     onRemoveTag: (String) -> Unit,
     onToggleLocationEditor: () -> Unit,
     onLocationChange: (String) -> Unit,
     onAudioLabelChange: (String) -> Unit,
+    onOpenPreview: () -> Unit,
     onShareClick: () -> Unit
 ) {
     val thumbMatrix = remember(selectedFilter) { ColorMatrix(selectedFilter.colorMatrixValues()) }
     val coverUri = selectedUris.firstOrNull()
+    val videoThumb by rememberVideoThumbnailBitmap(if (isVideo) coverUri else null)
+    val activeHashtags = remember(caption) { HashtagHelper.extractHashtags(caption) }
+    var hashtagDraft by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -829,16 +914,32 @@ private fun CreatePostDetailsStep(
                     contentAlignment = Alignment.Center
                 ) {
                     if (isVideo) {
+                        val extracted = videoThumb
+                        if (extracted != null) {
+                            Image(
+                                bitmap = extracted,
+                                contentDescription = "Video cover thumbnail",
+                                contentScale = ContentScale.Crop,
+                                colorFilter = ColorFilter.colorMatrix(thumbMatrix),
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Surface(
+                                color = Color(0xFF1C1C1E),
+                                modifier = Modifier.fillMaxSize()
+                            ) {}
+                        }
                         Surface(
-                            color = Color(0xFF1C1C1E),
-                            modifier = Modifier.fillMaxSize()
+                            color = Color.Black.copy(alpha = 0.6f),
+                            shape = CircleShape,
+                            modifier = Modifier.size(30.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Filled.Videocam,
+                                    imageVector = if (extracted != null) Icons.Filled.PlayArrow else Icons.Filled.Videocam,
                                     contentDescription = "Edit video",
                                     tint = Color.White,
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -885,30 +986,197 @@ private fun CreatePostDetailsStep(
                 }
             }
 
-            OutlinedTextField(
-                value = caption,
-                onValueChange = onCaptionChange,
-                label = {
-                    Text(
-                        if (format == CreateFormat.STORY) "Story caption or status"
-                        else "Write a caption..."
-                    )
-                },
-                placeholder = { Text("Add a caption, #hashtags, or @mentions") },
-                minLines = 3,
-                maxLines = 6,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = InstagramBlue,
-                    unfocusedBorderColor = InstagramHairline
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("create_caption_input")
-            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedTextField(
+                    value = caption,
+                    onValueChange = onCaptionChange,
+                    label = {
+                        Text(
+                            if (format == CreateFormat.STORY) "Story caption or status"
+                            else "Write a caption..."
+                        )
+                    },
+                    placeholder = { Text("Add a caption, #hashtags, or @mentions") },
+                    minLines = 3,
+                    maxLines = 6,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = InstagramBlue,
+                        unfocusedBorderColor = InstagramHairline
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("create_caption_input")
+                )
+                Text(
+                    text = "${caption.length}/2,200",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.End)
+                )
+            }
         }
 
         if (format != CreateFormat.STORY) {
+            HorizontalDivider(thickness = 0.5.dp, color = InstagramHairline)
+
+            // Add Hashtags Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clickable(enabled = !isPublishing, onClick = onToggleHashtagsEditor)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .testTag("create_hashtags_row"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Tag,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = "Add hashtags",
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f)
+                )
+                if (activeHashtags.isNotEmpty()) {
+                    Text(
+                        text = if (activeHashtags.size == 1) "#${activeHashtags.first()}"
+                        else "${activeHashtags.size} tags",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = InstagramBlue
+                    )
+                    Spacer(Modifier.width(4.dp))
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "Add hashtags",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (showHashtagsEditor || activeHashtags.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (activeHashtags.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            activeHashtags.forEach { tag ->
+                                FilterChip(
+                                    selected = true,
+                                    onClick = { if (!isPublishing) onRemoveHashtag(tag) },
+                                    label = { Text("#$tag") },
+                                    trailingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Remove #$tag",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = InstagramBlue.copy(alpha = 0.12f),
+                                        selectedLabelColor = InstagramBlue
+                                    ),
+                                    modifier = Modifier.testTag("hashtag_chip_$tag")
+                                )
+                            }
+                        }
+                    }
+
+                    if (showHashtagsEditor) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = hashtagDraft,
+                                onValueChange = { raw ->
+                                    if (raw.length <= 42) hashtagDraft = raw
+                                },
+                                label = { Text("Add #hashtag") },
+                                placeholder = { Text("e.g. photography") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Tag,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = InstagramBlue,
+                                    unfocusedBorderColor = InstagramHairline
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("create_hashtag_input")
+                            )
+                            val cleanDraftTag = HashtagHelper.sanitizeTag(hashtagDraft)
+                            Button(
+                                onClick = {
+                                    if (cleanDraftTag.isNotBlank()) {
+                                        onAddHashtag(cleanDraftTag)
+                                        hashtagDraft = ""
+                                    }
+                                },
+                                enabled = !isPublishing && cleanDraftTag.isNotBlank(),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = InstagramBlue,
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .height(52.dp)
+                                    .testTag("create_hashtag_add_button")
+                            ) {
+                                Text("Add")
+                            }
+                        }
+
+                        val suggestedPool = remember(isVideo, format) {
+                            if (isVideo || format == CreateFormat.REEL) QuickSuggestedVideoHashtags
+                            else QuickSuggestedPhotoHashtags
+                        }
+                        val availableSuggestions = suggestedPool.filter { candidate ->
+                            activeHashtags.none { it.equals(candidate, ignoreCase = true) }
+                        }
+                        if (availableSuggestions.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                availableSuggestions.forEach { tag ->
+                                    SuggestionChip(
+                                        onClick = { if (!isPublishing) onAddHashtag(tag) },
+                                        icon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.Add,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        },
+                                        label = { Text("#$tag") },
+                                        modifier = Modifier.testTag("hashtag_suggestion_$tag")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             HorizontalDivider(thickness = 0.5.dp, color = InstagramHairline)
 
             // Tag People Row
@@ -1056,16 +1324,42 @@ private fun CreatePostDetailsStep(
                             .testTag("create_location_input")
                     )
 
+                    val filteredLocations = remember(location) {
+                        val query = location.trim().lowercase()
+                        if (query.isBlank() || QuickSuggestedLocations.any { it.equals(query, ignoreCase = true) }) {
+                            QuickSuggestedLocations.take(6)
+                        } else {
+                            QuickSuggestedLocations.filter { it.lowercase().contains(query) }
+                        }
+                    }
+
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        QuickSuggestedLocations.forEach { city ->
-                            SuggestionChip(
-                                onClick = { onLocationChange(city) },
-                                label = { Text(city) },
-                                modifier = Modifier.testTag("location_suggestion_$city")
-                            )
+                        filteredLocations.forEach { city ->
+                            val isSelectedCity = location.equals(city, ignoreCase = true)
+                            if (isSelectedCity) {
+                                FilterChip(
+                                    selected = true,
+                                    onClick = { onLocationChange("") },
+                                    label = { Text(city) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("location_suggestion_$city")
+                                )
+                            } else {
+                                SuggestionChip(
+                                    onClick = { onLocationChange(city) },
+                                    label = { Text(city) },
+                                    modifier = Modifier.testTag("location_suggestion_$city")
+                                )
+                            }
                         }
                     }
                 }
@@ -1101,6 +1395,40 @@ private fun CreatePostDetailsStep(
 
         Spacer(Modifier.height(8.dp))
 
+        if (selectedUris.isNotEmpty() && format != CreateFormat.STORY) {
+            OutlinedButton(
+                onClick = onOpenPreview,
+                enabled = !isPublishing,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .height(48.dp)
+                    .testTag("create_preview_post_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Visibility,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Preview Post",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
+        }
+
+        val shareProgressText = if (isPublishing && uploadProgress != null) {
+            "Sharing… ${(uploadProgress.coerceIn(0f, 1f) * 100).toInt()}%"
+        } else if (isPublishing) {
+            "Sharing…"
+        } else {
+            "Share"
+        }
+
         Button(
             onClick = onShareClick,
             enabled = canShare,
@@ -1116,7 +1444,7 @@ private fun CreatePostDetailsStep(
                 .testTag("create_bottom_share_button")
         ) {
             Text(
-                text = if (isPublishing) "Sharing…" else "Share",
+                text = shareProgressText,
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
             )
         }

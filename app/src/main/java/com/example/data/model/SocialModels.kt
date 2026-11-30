@@ -132,9 +132,88 @@ enum class PostFilter(
             0.35f, 0.68f, 0.13f, 0f, -12f,
             0f, 0f, 0f, 1f, 0f
         )
+    ),
+    VINTAGE(
+        id = "vintage",
+        label = "Vintage",
+        matrixValues = floatArrayOf(
+            0.88f, 0.24f, 0.08f, 0f, 12f,
+            0.14f, 0.80f, 0.08f, 0f, 6f,
+            0.06f, 0.14f, 0.66f, 0f, -4f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    ),
+    VIVID(
+        id = "vivid",
+        label = "Vivid",
+        matrixValues = floatArrayOf(
+            1.30f, -0.10f, -0.06f, 0f, -6f,
+            -0.08f, 1.28f, -0.06f, 0f, -6f,
+            -0.06f, -0.08f, 1.32f, 0f, -6f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    ),
+    NOIR(
+        id = "noir",
+        label = "Noir",
+        matrixValues = floatArrayOf(
+            0.42f, 0.82f, 0.14f, 0f, -34f,
+            0.42f, 0.82f, 0.14f, 0f, -34f,
+            0.42f, 0.82f, 0.14f, 0f, -34f,
+            0f, 0f, 0f, 1f, 0f
+        )
     );
 
     fun colorMatrixValues(): FloatArray = matrixValues.copyOf()
+}
+
+object HashtagHelper {
+    private val HASHTAG_TOKEN_REGEX = Regex("#([A-Za-z0-9_]{1,40})")
+
+    fun sanitizeTag(raw: String): String =
+        raw.trim()
+            .removePrefix("#")
+            .replace(Regex("[^A-Za-z0-9_]"), "")
+            .take(40)
+
+    fun extractHashtags(caption: String): List<String> {
+        if (caption.isBlank()) return emptyList()
+        val seenLower = hashSetOf<String>()
+        return buildList {
+            for (match in HASHTAG_TOKEN_REGEX.findAll(caption)) {
+                val tag = match.groupValues.getOrNull(1).orEmpty()
+                if (tag.isNotBlank() && seenLower.add(tag.lowercase())) {
+                    add(tag)
+                }
+            }
+        }
+    }
+
+    fun addHashtagToCaption(caption: String, rawTag: String, maxLength: Int = 2200): String {
+        val clean = sanitizeTag(rawTag)
+        if (clean.isBlank()) return caption
+        val existing = extractHashtags(caption)
+        if (existing.any { it.equals(clean, ignoreCase = true) }) {
+            return caption
+        }
+        val token = "#$clean"
+        val updated = when {
+            caption.isBlank() -> token
+            caption.last().isWhitespace() -> "$caption$token"
+            else -> "$caption $token"
+        }
+        return if (updated.length <= maxLength) updated else caption
+    }
+
+    fun removeHashtagFromCaption(caption: String, rawTag: String): String {
+        val clean = sanitizeTag(rawTag)
+        if (clean.isBlank() || caption.isBlank()) return caption
+        val pattern = Regex("(?i)(^|\\s)#${Regex.escape(clean)}(?=\\s|$)")
+        return caption.replace(pattern, "$1")
+            .replace(Regex("[ \\t]{2,}"), " ")
+            .replace(Regex(" *\n *"), "\n")
+            .trim()
+    }
 }
 
 data class PostComment(

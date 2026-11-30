@@ -1087,10 +1087,10 @@ fun InstagramProfileScreen(
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
                                     )
-                                    if (post.mediaType == SocialMediaType.REEL) {
+                                    if (post.mediaType == SocialMediaType.REEL || post.hasVideo) {
                                         Icon(
                                             imageVector = Icons.Outlined.PlayCircle,
-                                            contentDescription = "Reel",
+                                            contentDescription = if (post.mediaType == SocialMediaType.REEL) "Reel" else "Video",
                                             tint = Color.White,
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)

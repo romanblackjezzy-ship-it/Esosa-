@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.net.Uri
 import android.widget.VideoView
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,11 +37,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.FilterNone
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Videocam
@@ -81,6 +85,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -198,8 +203,10 @@ fun CreateMediaPickerStep(
         ) {
             if (primaryUri != null) {
                 if (isVideo) {
+                    val pickerVideoThumb by rememberVideoThumbnailBitmap(primaryUri)
                     CreateVideoPreviewBox(
                         videoUri = primaryUri,
+                        posterBitmap = pickerVideoThumb,
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("create_video_preview")
@@ -649,6 +656,8 @@ fun CreateCropAndFilterStep(
     val activeColorMatrix = remember(selectedFilter) {
         ColorMatrix(selectedFilter.colorMatrixValues())
     }
+    val videoThumb by rememberVideoThumbnailBitmap(if (isVideo) activeUri else null)
+    var previewFilteredCover by remember(activeUri) { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -677,19 +686,38 @@ fun CreateCropAndFilterStep(
                 val frameHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
 
                 if (isVideo) {
-                    CreateVideoPreviewBox(
-                        videoUri = activeUri,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    if (previewFilteredCover && videoThumb != null) {
+                        Image(
+                            bitmap = videoThumb!!,
+                            contentDescription = "Filtered video cover preview",
+                            contentScale = ContentScale.Crop,
+                            colorFilter = ColorFilter.colorMatrix(activeColorMatrix),
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        CreateVideoPreviewBox(
+                            videoUri = activeUri,
+                            posterBitmap = videoThumb,
+                            colorFilter = ColorFilter.colorMatrix(activeColorMatrix),
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                     Surface(
-                        color = Color.Black.copy(alpha = 0.6f),
+                        color = Color.Black.copy(alpha = 0.65f),
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(10.dp)
+                            .clickable(enabled = videoThumb != null) {
+                                previewFilteredCover = !previewFilteredCover
+                            }
                     ) {
                         Text(
-                            text = "Cover filter: ${selectedFilter.label}",
+                            text = if (previewFilteredCover) {
+                                "Cover: ${selectedFilter.label} (Tap for video)"
+                            } else {
+                                "Cover filter: ${selectedFilter.label}"
+                            },
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = Color.White,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -1009,22 +1037,33 @@ fun CreateCropAndFilterStep(
                             contentAlignment = Alignment.Center
                         ) {
                             if (isVideo) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.linearGradient(
-                                                listOf(Color(0xFF405DE6), Color(0xFFE1306C), Color(0xFFFCAF45))
-                                            )
-                                        )
-                                        .graphicsLayer { alpha = 0.85f },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = filter.label.take(2).uppercase(Locale.US),
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = Color.White
+                                val thumb = videoThumb
+                                if (thumb != null) {
+                                    Image(
+                                        bitmap = thumb,
+                                        contentDescription = filter.label,
+                                        contentScale = ContentScale.Crop,
+                                        colorFilter = ColorFilter.colorMatrix(thumbMatrix),
+                                        modifier = Modifier.fillMaxSize()
                                     )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(Color(0xFF405DE6), Color(0xFFE1306C), Color(0xFFFCAF45))
+                                                )
+                                            )
+                                            .graphicsLayer { alpha = 0.85f },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = filter.label.take(2).uppercase(Locale.US),
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = Color.White
+                                        )
+                                    }
                                 }
                             } else {
                                 AsyncImage(
@@ -1073,18 +1112,30 @@ fun CreateCropAndFilterStep(
 }
 
 @Composable
-private fun CreateVideoPreviewBox(
+fun CreateVideoPreviewBox(
     videoUri: Uri,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    posterBitmap: ImageBitmap? = null,
+    colorFilter: ColorFilter? = null
 ) {
-    Box(modifier = modifier.background(Color.Black), contentAlignment = Alignment.Center) {
+    var isMuted by remember(videoUri) { mutableStateOf(true) }
+    var isPaused by remember(videoUri) { mutableStateOf(false) }
+    var isPrepared by remember(videoUri) { mutableStateOf(false) }
+
+    Box(
+        modifier = modifier
+            .background(Color.Black)
+            .clickable { isPaused = !isPaused },
+        contentAlignment = Alignment.Center
+    ) {
         androidx.compose.runtime.key(videoUri) {
-            var isPrepared by remember { mutableStateOf(false) }
             var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+            var mediaPlayerRef by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
 
             androidx.compose.runtime.DisposableEffect(videoUri) {
                 onDispose {
                     runCatching { videoViewRef?.stopPlayback() }
+                    mediaPlayerRef = null
                     videoViewRef = null
                     isPrepared = false
                 }
@@ -1095,10 +1146,14 @@ private fun CreateVideoPreviewBox(
                     VideoView(ctx).apply {
                         videoViewRef = this
                         setOnPreparedListener { mp ->
+                            mediaPlayerRef = mp
                             isPrepared = true
                             mp.isLooping = true
-                            runCatching { mp.setVolume(0f, 0f) }
-                            runCatching { start() }
+                            val vol = if (isMuted) 0f else 1f
+                            runCatching { mp.setVolume(vol, vol) }
+                            if (!isPaused) {
+                                runCatching { start() }
+                            }
                         }
                         setOnErrorListener { _, _, _ ->
                             isPrepared = false
@@ -1108,28 +1163,73 @@ private fun CreateVideoPreviewBox(
                     }
                 },
                 update = { view ->
-                    if (isPrepared && !runCatching { view.isPlaying }.getOrDefault(false)) {
-                        runCatching { view.start() }
+                    mediaPlayerRef?.let { mp ->
+                        val vol = if (isMuted) 0f else 1f
+                        runCatching { mp.setVolume(vol, vol) }
+                    }
+                    if (isPrepared) {
+                        val playing = runCatching { view.isPlaying }.getOrDefault(false)
+                        if (isPaused && playing) {
+                            runCatching { view.pause() }
+                        } else if (!isPaused && !playing) {
+                            runCatching { view.start() }
+                        }
                     }
                 },
                 modifier = Modifier.fillMaxSize()
             )
         }
-        Surface(
-            color = Color.Black.copy(alpha = 0.4f),
-            shape = CircleShape,
+
+        if (!isPrepared && posterBitmap != null) {
+            Image(
+                bitmap = posterBitmap,
+                contentDescription = "Video preview frame",
+                contentScale = ContentScale.Crop,
+                colorFilter = colorFilter,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        if (isPaused || !isPrepared) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.55f),
+                shape = CircleShape,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("create_video_play_indicator")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = if (isPaused) "Play video preview" else "Playing video preview",
+                        tint = Color.White,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+            }
+        }
+
+        IconButton(
+            onClick = { isMuted = !isMuted },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(10.dp)
-                .size(28.dp)
+                .padding(6.dp)
+                .minimumInteractiveComponentSize()
+                .testTag("create_video_mute_toggle")
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = "Looping preview",
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp)
-                )
+            Surface(
+                color = Color.Black.copy(alpha = 0.6f),
+                shape = CircleShape,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = if (isMuted) "Unmute preview" else "Mute preview",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
     }
@@ -1259,15 +1359,17 @@ fun TagPeopleBottomSheet(
                 }
             }
 
+            val draftQuery = usernameDraft.trim().removePrefix("@").lowercase()
             val suggestions = (suggestedUsernames + listOf("maya.studio", "leo.motion", "aria.travels", "dev.kofi"))
                 .map { it.trim().removePrefix("@") }
                 .filter { it.isNotBlank() }
                 .distinct()
+                .filter { draftQuery.isBlank() || it.lowercase().contains(draftQuery) }
                 .take(10)
 
             if (suggestions.isNotEmpty()) {
                 Text(
-                    text = "Suggested people",
+                    text = if (draftQuery.isBlank()) "Suggested people" else "Matching people",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1290,7 +1392,26 @@ fun TagPeopleBottomSheet(
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
-                            } else null,
+                            } else {
+                                {
+                                    Surface(
+                                        color = InstagramBlue.copy(alpha = 0.14f),
+                                        shape = CircleShape,
+                                        modifier = Modifier.size(18.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = candidate.first().uppercaseChar().toString(),
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 10.sp
+                                                ),
+                                                color = InstagramBlue
+                                            )
+                                        }
+                                    }
+                                }
+                            },
                             modifier = Modifier.testTag("tag_suggestion_$candidate")
                         )
                     }
