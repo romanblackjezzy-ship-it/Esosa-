@@ -37,9 +37,7 @@ internal object StarterSeedData {
         "cmt_2"
     )
 
-    fun starterRooms(now: Long): List<ChatRoomEntity> {
-    return emptyList()
-    }
+    fun starterRooms(@Suppress("UNUSED_PARAMETER") now: Long): List<ChatRoomEntity> = emptyList()
 
     fun starterMessages(@Suppress("UNUSED_PARAMETER") now: Long): List<RoomMessageEntity> = emptyList()
 

@@ -215,4 +215,10 @@ interface EsosaDao {
 
     @Query("DELETE FROM channel_comments WHERE id IN (:commentIds)")
     suspend fun deleteChannelCommentsByIds(commentIds: List<String>)
+
+    @Query("DELETE FROM chat_rooms WHERE chatKind = 'saved' OR id = 'saved_messages' OR id LIKE 'saved_%'")
+    suspend fun deleteSavedVaultRooms()
+
+    @Query("DELETE FROM room_messages WHERE roomId = 'saved_messages' OR roomId LIKE 'saved_%'")
+    suspend fun deleteSavedVaultMessages()
 }

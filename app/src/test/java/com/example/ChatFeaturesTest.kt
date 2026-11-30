@@ -147,7 +147,7 @@ class ChatFeaturesTest {
     }
 
     @Test
-    fun `create chat dialog in personal mode accepts only valid email`() {
+    fun `create chat dialog in personal mode accepts username search without email`() {
         var confirmed: Triple<String, String, ChatKind>? = null
 
         composeTestRule.setContent {
@@ -164,21 +164,16 @@ class ChatFeaturesTest {
         }
 
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("create_room_email_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("new_message_search_input").assertIsDisplayed()
         composeTestRule.onNodeWithTag("create_room_title_input").assertDoesNotExist()
         composeTestRule.onNodeWithTag("create_room_topic_input").assertDoesNotExist()
         composeTestRule.onNodeWithTag("confirm_create_room_button").assertIsNotEnabled()
 
-        composeTestRule.onNodeWithTag("create_room_email_input").performTextInput("invalid-email")
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("confirm_create_room_button").assertIsNotEnabled()
-
-        composeTestRule.onNodeWithTag("create_room_email_input").performTextClearance()
-        composeTestRule.onNodeWithTag("create_room_email_input").performTextInput("Elena.Rostova@Esosa.Chat")
+        composeTestRule.onNodeWithTag("new_message_search_input").performTextInput("isabelladiva")
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("confirm_create_room_button").assertIsEnabled().performClick()
 
-        assertEquals(Triple("elena.rostova@esosa.chat", "", ChatKind.DIRECT), confirmed)
+        assertEquals(Triple("isabelladiva", "", ChatKind.DIRECT), confirmed)
     }
 
     @Test

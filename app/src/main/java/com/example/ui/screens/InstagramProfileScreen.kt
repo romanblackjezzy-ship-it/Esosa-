@@ -275,6 +275,7 @@ fun InstagramProfileScreen(
     val authorSamplePost = remember(allPosts, targetHandle, viewedPublicProfile) {
         allPosts.firstOrNull {
             it.authorUsername.trim().removePrefix("@").equals(targetHandle, ignoreCase = true) ||
+                it.authorDisplayName.trim().equals(targetHandle, ignoreCase = true) ||
                 (!viewedPublicProfile?.userId.isNullOrBlank() && it.authorId == viewedPublicProfile?.userId)
         }
     }
@@ -292,7 +293,7 @@ fun InstagramProfileScreen(
                 (cleanPubUser.isNotBlank() && cleanPubUser.equals(targetHandle, ignoreCase = true)) ||
                 pub.displayName.trim().equals(targetHandle, ignoreCase = true) ||
                 candidateUid == null
-        }
+        } ?: viewedPublicProfile
     }
     val resolvedTargetHandle = if (isCurrentUser) {
         handleLabel.trim().removePrefix("@")
@@ -324,7 +325,8 @@ fun InstagramProfileScreen(
     val effectiveBio = if (isCurrentUser) {
         userProfile.bio
     } else {
-        matchedPublicProfile?.bio.orEmpty()
+        viewedPublicProfile?.bio?.takeIf { it.isNotBlank() }
+            ?: matchedPublicProfile?.bio.orEmpty()
     }
     val effectiveHandleLabel = if (isCurrentUser) handleLabel else "@$resolvedTargetHandle"
 

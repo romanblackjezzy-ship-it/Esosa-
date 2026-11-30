@@ -442,7 +442,6 @@ fun ConversationScreen(
         typingUsers.isNotEmpty() -> "$typingLabel…"
         room == null -> ""
         room.isBlocked -> "Blocked account"
-        room.chatKind == ChatKind.SAVED -> stringResource(R.string.esosa_saved_messages_subtitle)
         room.chatKind == ChatKind.CHANNEL ->
             "${room.subscriberCount} members • Broadcast channel"
         room.isOnline -> "Active now"
@@ -850,7 +849,7 @@ fun ConversationScreen(
                                     } else {
                                         val isChannel = room?.chatKind == ChatKind.CHANNEL
                                         val isGroupOrChannel = room?.chatKind == ChatKind.GROUP || isChannel
-                                        val showAvatarSlot = room?.chatKind != ChatKind.SAVED
+                                        val showAvatarSlot = true
                                         LazyColumn(
                                             state = listState,
                                             modifier = Modifier

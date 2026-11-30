@@ -327,12 +327,12 @@ class RoomsViewModel(
                 combine(roomsState, _selectedRoomId) { state, selectedId ->
                     val rooms = (state as? UiState.Success)?.data.orEmpty()
                     val targetIds = rooms.asSequence()
-                        .filter { it.ownerId.isNotBlank() && it.chatKind != ChatKind.SAVED }
+                        .filter { it.ownerId.isNotBlank() }
                         .take(MAX_OBSERVED_TYPING_ROOMS)
                         .mapTo(linkedSetOf()) { it.id }
                     if (!selectedId.isNullOrBlank()) {
                         val selectedRoom = rooms.firstOrNull { it.id == selectedId }
-                        if (selectedRoom == null || (selectedRoom.ownerId.isNotBlank() && selectedRoom.chatKind != ChatKind.SAVED)) {
+                        if (selectedRoom == null || selectedRoom.ownerId.isNotBlank()) {
                             targetIds.add(selectedId)
                         }
                     }

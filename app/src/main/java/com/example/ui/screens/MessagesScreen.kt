@@ -645,24 +645,32 @@ private fun InstagramInboxView(
                 is UiState.Success -> {
                     val rooms = roomsState.data
                     val trimmedQuery = remember(searchQuery) { searchQuery.trim() }
-                    val archivedCount = remember(rooms) { rooms.count { it.isArchived } }
-                    val requestRooms = remember(rooms) { rooms.filter { it.isArchived } }
+                    val cleanRooms = remember(rooms) {
+                        rooms.filterNot {
+                            it.chatKind == ChatKind.SAVED ||
+                                it.id == "saved_messages" ||
+                                it.id.startsWith("saved_") ||
+                                it.title.equals("Saved Messages", ignoreCase = true)
+                        }
+                    }
+                    val archivedCount = remember(cleanRooms) { cleanRooms.count { it.isArchived } }
+                    val requestRooms = remember(cleanRooms) { cleanRooms.filter { it.isArchived } }
 
                     val matchingRoomIdsFromMessages = remember(matchingMessages) {
                         matchingMessages.map { it.room.id }.toSet()
                     }
-                    val folderFilteredRooms = remember(rooms, selectedFolder, trimmedQuery, matchingRoomIdsFromMessages) {
+                    val folderFilteredRooms = remember(cleanRooms, selectedFolder, trimmedQuery, matchingRoomIdsFromMessages) {
                         val base = if (trimmedQuery.isNotEmpty()) {
-                            rooms
+                            cleanRooms
                         } else {
                             when (selectedFolder) {
-                                ChatFolderFilter.ALL -> rooms.filterNot { it.isArchived }
-                                ChatFolderFilter.PERSONAL -> rooms.filter {
-                                    !it.isArchived && (it.chatKind == ChatKind.DIRECT || it.chatKind == ChatKind.SAVED)
+                                ChatFolderFilter.ALL -> cleanRooms.filterNot { it.isArchived }
+                                ChatFolderFilter.PERSONAL -> cleanRooms.filter {
+                                    !it.isArchived && it.chatKind == ChatKind.DIRECT
                                 }
-                                ChatFolderFilter.GROUPS -> rooms.filter { !it.isArchived && it.chatKind == ChatKind.GROUP }
-                                ChatFolderFilter.CHANNELS -> rooms.filter { !it.isArchived && it.chatKind == ChatKind.CHANNEL }
-                                ChatFolderFilter.ARCHIVED -> rooms.filter { it.isArchived }
+                                ChatFolderFilter.GROUPS -> cleanRooms.filter { !it.isArchived && it.chatKind == ChatKind.GROUP }
+                                ChatFolderFilter.CHANNELS -> cleanRooms.filter { !it.isArchived && it.chatKind == ChatKind.CHANNEL }
+                                ChatFolderFilter.ARCHIVED -> cleanRooms.filter { it.isArchived }
                             }
                         }
 

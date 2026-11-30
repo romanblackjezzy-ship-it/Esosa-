@@ -174,22 +174,7 @@ fun TelegramAvatarCircle(
     val telegram = MaterialTheme.telegramColors
     val resId = resolveAvatarDrawableRes(avatarKey)
     Box(modifier = modifier.size(size)) {
-        if (chatKind == ChatKind.SAVED) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(CircleShape)
-                    .background(Brush.verticalGradient(listOf(TelegramAzure, TelegramAzureDeep))),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Bookmark,
-                    contentDescription = title,
-                    tint = Color.White,
-                    modifier = Modifier.size(size * 0.48f)
-                )
-            }
-        } else if (!photoUrl.isNullOrBlank()) {
+        if (!photoUrl.isNullOrBlank()) {
             val context = LocalContext.current
             val avatarRequest = remember(photoUrl, context) {
                 EsosaImageCache.buildChatImageRequest(
@@ -241,7 +226,7 @@ fun TelegramAvatarCircle(
             }
         }
 
-        if (isOnline && chatKind != ChatKind.SAVED) {
+        if (isOnline) {
             val dotSize = (size * 0.26f).coerceIn(10.dp, 16.dp)
             Box(
                 modifier = Modifier

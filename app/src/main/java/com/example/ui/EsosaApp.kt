@@ -921,7 +921,8 @@ private fun EsosaSocialShell(
                             } else {
                                 val postAuthor = (postsState as? UiState.Success)?.data
                                     ?.firstOrNull {
-                                        it.authorUsername.trim().removePrefix("@").equals(clean, ignoreCase = true)
+                                        it.authorUsername.trim().removePrefix("@").equals(clean, ignoreCase = true) ||
+                                            it.authorDisplayName.trim().equals(clean, ignoreCase = true)
                                     }?.authorId
                                 val storyAuthor = socialStories
                                     .firstOrNull {
@@ -952,9 +953,14 @@ private fun EsosaSocialShell(
                                 viewedPublicProfile = viewedPublicProfile,
                                 onBack = { viewingProfileHandle = null },
                                 onToggleFollow = { uid, username -> socialViewModel.toggleFollow(uid, username) },
-                                onMessageUser = { _, _ ->
+                                onMessageUser = { targetUid, handle ->
                                     viewingProfileHandle = null
-                                    roomsViewModel.openRoom(null)
+                                    val cleanTarget = handle.trim().removePrefix("@").ifBlank { "user" }
+                                    roomsViewModel.openOrCreateDirectMessage(
+                                        targetUid = targetUid.takeIf { it.isNotBlank() && !it.startsWith("user_") },
+                                        targetUsername = cleanTarget,
+                                        targetDisplayName = cleanTarget
+                                    )
                                     secondaryRoute = EsosaSecondaryRoute.MESSAGES
                                 },
                                 onOpenCreate = {

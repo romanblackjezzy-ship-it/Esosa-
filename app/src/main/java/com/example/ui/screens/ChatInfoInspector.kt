@@ -140,7 +140,6 @@ fun ChatInfoInspectorPanel(
                     text = when (room.chatKind) {
                         ChatKind.GROUP -> "Group Info"
                         ChatKind.CHANNEL -> "Channel Info"
-                        ChatKind.SAVED -> "Saved Vault"
                         else -> "User Info"
                     },
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)

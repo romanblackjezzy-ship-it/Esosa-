@@ -456,31 +456,14 @@ fun SocialStoryViewerDialog(
                 }
             }
 
-            val context = LocalContext.current
-            val navBarResId = remember(context) {
-                context.resources.getIdentifier("navigation_bar_height", "dimen", "android")
-            }
-            val systemNavBarHeightDp = remember(context, navBarResId) {
-                if (navBarResId > 0) {
-                    (context.resources.getDimensionPixelSize(navBarResId) / context.resources.displayMetrics.density).dp
-                } else {
-                    48.dp
-                }
-            }
-            val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            val systemBarsBottom = WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
-            val safeBottomPadding = maxOf(systemNavBarHeightDp + 16.dp, navBarBottom + 16.dp, systemBarsBottom + 16.dp, 72.dp)
-            val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-            val effectiveBottomPadding = if (imeBottom > 20.dp) 8.dp else safeBottomPadding
-
-            // Top Chrome + Bottom Reply & Emoji Reaction Overlay
+            // Top Chrome (Progress Bars + Author Header)
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
                     .statusBarsPadding()
-                    .imePadding()
                     .padding(horizontal = 12.dp)
-                    .padding(top = 10.dp, bottom = effectiveBottomPadding)
+                    .padding(top = 10.dp)
             ) {
                 // Multi-segment Progress Bars at the Top
                 Row(
@@ -728,9 +711,18 @@ fun SocialStoryViewerDialog(
                         }
                     }
                 }
+            }
 
-                Spacer(Modifier.weight(1f))
-
+            // Bottom Controls (Captions, Reactions, Emoji Tray & Reply Input)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 10.dp)
+            ) {
                 // Caption Pill
                 if (story.caption.isNotBlank()) {
                     Surface(

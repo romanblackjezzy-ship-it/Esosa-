@@ -86,33 +86,28 @@ class TelegramRoomPersistenceTest {
         repository.ensureStarterChats().getOrThrow()
 
         val initialRooms = repository.observeRooms().first()
-        assertEquals(1, initialRooms.size)
-        val savedRoom = initialRooms.first()
-        assertEquals(ChatRepository.SAVED_MESSAGES_ROOM_ID, savedRoom.id)
-        assertEquals("Saved Messages", savedRoom.title)
-        assertEquals(ChatKind.SAVED, savedRoom.chatKind)
-        assertTrue(savedRoom.isPinned)
+        assertTrue(initialRooms.isEmpty())
 
         assertTrue(repository.observeStories().first().isEmpty())
         assertTrue(repository.observeCallLogs().first().isEmpty())
 
-        // Direct user creation accepts valid email only
+        // Direct user creation rejects empty input but accepts username/handle without requiring email
         assertTrue(
             repository.createRoom(
-                rawTitle = "NotAnEmail",
+                rawTitle = "   ",
                 rawTopic = "",
                 chatKind = ChatKind.DIRECT
             ).isFailure
         )
         val directRoomId = repository.createRoom(
-            rawTitle = "alex.mercer@esosa.app",
+            rawTitle = "alex_mercer",
             rawTopic = "",
             chatKind = ChatKind.DIRECT
         ).getOrThrow()
         val directRoom = repository.observeRoom(directRoomId).first()!!
-        assertEquals("Alex Mercer", directRoom.title)
-        assertEquals("alex.mercer@esosa.app", directRoom.handle)
-        assertEquals("alex.mercer@esosa.app", directRoom.topic)
+        assertEquals("Alex_mercer", directRoom.title)
+        assertEquals("alex_mercer", directRoom.handle)
+        assertEquals("@alex_mercer", directRoom.topic)
 
         val createdId = repository.createRoom(
             rawTitle = "Android Release Team",
@@ -122,7 +117,7 @@ class TelegramRoomPersistenceTest {
         ).getOrThrow()
 
         val allRooms = repository.observeRooms().first()
-        assertEquals(3, allRooms.size)
+        assertEquals(2, allRooms.size)
         val groupRoom = allRooms.first { it.id == createdId }
         assertFalse(groupRoom.isPinned)
         assertEquals(2, groupRoom.memberCount)
