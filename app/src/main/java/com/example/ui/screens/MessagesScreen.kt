@@ -94,6 +94,7 @@ import com.example.data.model.ChannelComment
 import com.example.data.model.ChatKind
 import com.example.data.model.ChatRoom
 import com.example.data.model.MessageSearchHit
+import com.example.data.model.PublicUserProfile
 import com.example.data.model.RoomMessage
 import com.example.data.model.RoomTypingStatus
 import com.example.data.model.StoryItem
@@ -128,6 +129,7 @@ fun MessagesScreen(
     activeRoom: ChatRoom?,
     activeMessagesState: UiState<List<RoomMessage>>,
     userProfile: UserProfile = UserProfile(),
+    publicProfiles: List<PublicUserProfile> = emptyList(),
     stories: List<StoryItem> = emptyList(),
     typingUsers: List<RoomTypingStatus> = emptyList(),
     roomTypingMap: Map<String, List<RoomTypingStatus>> = emptyMap(),
@@ -148,6 +150,7 @@ fun MessagesScreen(
     onOpenSearchResult: (String, String?) -> Unit = { roomId, _ -> onOpenRoom(roomId) },
     onClearHighlight: () -> Unit = {},
     onCreateRoom: (String, String, ChatKind) -> Unit,
+    onStartDirectChat: ((targetUid: String?, targetUsername: String, targetDisplayName: String, targetPhotoUrl: String) -> Unit)? = null,
     onJoinRoomByCode: (String) -> Unit = {},
     onTogglePinRoom: (String) -> Unit = {},
     onToggleArchiveRoom: (String) -> Unit = {},
@@ -204,7 +207,9 @@ fun MessagesScreen(
         if (isSplitWorkspace) {
             Row(modifier = Modifier.fillMaxSize()) {
                 InstagramInboxView(
+                    currentUserId = currentUserId,
                     userProfile = userProfile,
+                    publicProfiles = publicProfiles,
                     roomsState = roomsState,
                     stories = stories,
                     selectedRoomId = selectedRoomId,
@@ -218,6 +223,7 @@ fun MessagesScreen(
                     onOpenRoom = { onOpenRoom(it) },
                     onOpenSearchResult = onOpenSearchResult,
                     onCreateRoom = onCreateRoom,
+                    onStartDirectChat = onStartDirectChat,
                     onJoinRoomByCode = onJoinRoomByCode,
                     onTogglePinRoom = onTogglePinRoom,
                     onToggleArchiveRoom = onToggleArchiveRoom,
@@ -427,7 +433,9 @@ fun MessagesScreen(
                 )
             } else {
                 InstagramInboxView(
+                    currentUserId = currentUserId,
                     userProfile = userProfile,
+                    publicProfiles = publicProfiles,
                     roomsState = roomsState,
                     stories = stories,
                     selectedRoomId = null,
@@ -441,6 +449,7 @@ fun MessagesScreen(
                     onOpenRoom = { onOpenRoom(it) },
                     onOpenSearchResult = onOpenSearchResult,
                     onCreateRoom = onCreateRoom,
+                    onStartDirectChat = onStartDirectChat,
                     onJoinRoomByCode = onJoinRoomByCode,
                     onTogglePinRoom = onTogglePinRoom,
                     onToggleArchiveRoom = onToggleArchiveRoom,
@@ -492,7 +501,9 @@ fun MessagesScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun InstagramInboxView(
+    currentUserId: String,
     userProfile: UserProfile,
+    publicProfiles: List<PublicUserProfile>,
     roomsState: UiState<List<ChatRoom>>,
     stories: List<StoryItem>,
     selectedRoomId: String?,
@@ -506,6 +517,7 @@ private fun InstagramInboxView(
     onOpenRoom: (String) -> Unit,
     onOpenSearchResult: (String, String?) -> Unit,
     onCreateRoom: (String, String, ChatKind) -> Unit,
+    onStartDirectChat: ((targetUid: String?, targetUsername: String, targetDisplayName: String, targetPhotoUrl: String) -> Unit)? = null,
     onJoinRoomByCode: (String) -> Unit = {},
     onTogglePinRoom: (String) -> Unit,
     onToggleArchiveRoom: (String) -> Unit,
@@ -983,6 +995,7 @@ private fun InstagramInboxView(
                                 seedKey = requestRoom.id,
                                 chatKind = requestRoom.chatKind,
                                 avatarKey = requestRoom.avatarKey,
+                                photoUrl = requestRoom.photoUrl.takeIf { it.isNotBlank() },
                                 isOnline = requestRoom.isOnline,
                                 size = 46.dp
                             )
@@ -1024,7 +1037,20 @@ private fun InstagramInboxView(
             onJoinByCode = { code ->
                 onJoinRoomByCode(code)
                 showCreateDialog = false
-            }
+            },
+            publicProfiles = publicProfiles,
+            currentUserId = currentUserId,
+            onSelectDirectProfile = if (onStartDirectChat != null) {
+                { contact ->
+                    onStartDirectChat(
+                        contact.uid,
+                        contact.username,
+                        contact.displayName,
+                        contact.photoUrl
+                    )
+                    showCreateDialog = false
+                }
+            } else null
         )
     }
 
@@ -1104,6 +1130,7 @@ private fun InstagramDmChatRow(
                     seedKey = room.id,
                     chatKind = room.chatKind,
                     avatarKey = room.avatarKey,
+                    photoUrl = room.photoUrl.takeIf { it.isNotBlank() },
                     isOnline = room.isOnline,
                     size = 56.dp
                 )
@@ -1384,6 +1411,7 @@ private fun MessageSearchResultCard(
                         seedKey = hit.room.id,
                         chatKind = hit.room.chatKind,
                         avatarKey = hit.room.avatarKey,
+                        photoUrl = hit.room.photoUrl.takeIf { it.isNotBlank() },
                         size = 24.dp
                     )
                     Text(

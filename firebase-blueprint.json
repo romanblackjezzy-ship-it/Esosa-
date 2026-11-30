@@ -86,6 +86,7 @@
         "attachmentName": { "type": "string", "description": "Optional document/GIF label" },
         "attachmentSizeLabel": { "type": "string", "description": "Optional file size display" },
         "isEdited": { "type": "boolean", "description": "Whether the sender edited this message" },
+        "status": { "type": "string", "enum": ["sent", "delivered", "seen"], "description": "Read receipt status updated by recipients" },
         "memberUids": { "type": "array", "description": "Denormalized member UIDs from parent room" },
         "reactions": { "type": "object", "description": "Optional map of emoji to list of reacting UIDs" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
@@ -369,6 +370,8 @@
         "usernameLower": { "type": "string", "description": "Lowercase username handle for indexed lookup" },
         "bio": { "type": "string", "description": "User profile bio" },
         "photoUrl": { "type": "string", "description": "Public avatar URL" },
+        "isOnline": { "type": "boolean", "description": "Live online presence flag" },
+        "lastActiveAt": { "type": "string", "format": "date-time", "description": "Last active server timestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
       "required": ["userId", "displayName", "updatedAt"]

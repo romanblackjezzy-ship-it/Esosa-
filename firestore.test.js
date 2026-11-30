@@ -1253,4 +1253,104 @@ test("Public user profiles (/public_profiles) and /usernames expose bio cross-us
   );
 });
 
+test("Public profile online presence and DM message Seen status updates enforce membership and validation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_789").firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Alice publishes online presence on /public_profiles
+  await assertSucceeds(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice Creator",
+      username: "alice_creator",
+      usernameLower: "alice_creator",
+      isOnline: true,
+      lastActiveAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).update({
+      isOnline: false,
+      lastActiveAt: new Date(Date.now() - 1000),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  // Cross-user presence write and future timestamp denied
+  await assertFails(
+    bobDb.collection("public_profiles").doc(ALICE_UID).update({
+      isOnline: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).update({
+      isOnline: true,
+      lastActiveAt: new Date(Date.now() + 60000),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Alice creates a DM room with Bob and sends a message
+  const dmId = `dm_${ALICE_UID}_${BOB_UID}`;
+  await assertSucceeds(
+    aliceDb.collection("rooms").doc(dmId).set({
+      title: "Bob Tester",
+      topic: "@bob_fresh",
+      chatKind: "direct",
+      handle: "bob_fresh",
+      roomCode: "DM7788",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: ["Alice Creator", "Bob Tester"],
+      lastMessageText: "Direct chat started",
+      lastMessageSenderName: "",
+      lastMessageAt: now,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("rooms").doc(dmId).collection("messages").doc("msg_1").set({
+      roomId: dmId,
+      senderId: ALICE_UID,
+      senderName: "Alice Creator",
+      text: "Hey Bob!",
+      messageType: "text",
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: now,
+    })
+  );
+
+  // Recipient Bob marks Alice's message as "seen"
+  await assertSucceeds(
+    bobDb.collection("rooms").doc(dmId).collection("messages").doc("msg_1").update({
+      status: "seen",
+    })
+  );
+
+  // Invalid status value denied
+  await assertFails(
+    bobDb.collection("rooms").doc(dmId).collection("messages").doc("msg_1").update({
+      status: "tampered_state",
+    })
+  );
+  // Bob cannot alter Alice's message text while marking seen
+  await assertFails(
+    bobDb.collection("rooms").doc(dmId).collection("messages").doc("msg_1").update({
+      text: "Altered text",
+      status: "seen",
+    })
+  );
+  // Non-member Charlie cannot mark message seen
+  await assertFails(
+    charlieDb.collection("rooms").doc(dmId).collection("messages").doc("msg_1").update({
+      status: "seen",
+    })
+  );
+});
+
+
 

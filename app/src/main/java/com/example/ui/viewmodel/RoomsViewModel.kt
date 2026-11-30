@@ -19,12 +19,14 @@ import com.example.data.model.ChatKind
 import com.example.data.model.ChatRoom
 import com.example.data.model.ChatWallpaper
 import com.example.data.model.MessageSearchHit
+import com.example.data.model.PublicUserProfile
 import com.example.data.model.RoomMessage
 import com.example.data.model.RoomTypingStatus
 import com.example.data.model.StorageUsageSummary
 import com.example.data.model.StoryItem
 import com.example.data.model.UserProfile
 import com.example.data.model.formatStorageBytes
+import com.example.data.remote.FirestoreChatSyncService
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.StorageUsageRepository
 import com.example.notifications.EsosaNotificationManager
@@ -155,8 +157,24 @@ class RoomsViewModel(
 
     private var hasInitializedRoomNotificationBaseline = false
     private val lastNotifiedRoomMessageAt = mutableMapOf<String, Long>()
+    private val markedSeenMessageIds = mutableSetOf<String>()
 
-    val roomsState: StateFlow<UiState<List<ChatRoom>>> = repository.observeRooms()
+    val publicProfiles: StateFlow<List<PublicUserProfile>> = repository.observePublicProfiles()
+        .catch { error ->
+            val fsErr = extractFirestoreException(error)
+            if (fsErr == null && error is CancellationException) throw error
+            Log.w(TAG, "Public profiles sync error", fsErr ?: error)
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val roomsState: StateFlow<UiState<List<ChatRoom>>> = combine(
+        repository.observeRooms(),
+        publicProfiles
+    ) { rooms, profiles ->
+        val now = System.currentTimeMillis()
+        rooms.map { enrichRoomWithPublicProfiles(it, profiles, now) }
+    }
         .onEach { rooms ->
             val currentSelected = _selectedRoomId.value
             if (currentSelected != null && rooms.none { it.id == currentSelected }) {
@@ -204,11 +222,15 @@ class RoomsViewModel(
             initialValue = UiState.Loading
         )
 
-    val activeRoom: StateFlow<ChatRoom?> = _selectedRoomId
-        .flatMapLatest { roomId ->
+    val activeRoom: StateFlow<ChatRoom?> = combine(
+        _selectedRoomId.flatMapLatest { roomId ->
             if (roomId.isNullOrBlank()) flowOf(null)
             else repository.observeRoom(roomId)
-        }
+        },
+        publicProfiles
+    ) { room, profiles ->
+        room?.let { enrichRoomWithPublicProfiles(it, profiles, System.currentTimeMillis()) }
+    }
         .catch { error ->
             if (error is CancellationException) throw error
             Log.w(TAG, "Error observing active chat", error)
@@ -216,19 +238,30 @@ class RoomsViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    val activeMessagesState: StateFlow<UiState<List<RoomMessage>>> = _selectedRoomId
-        .flatMapLatest { roomId ->
+    val activeMessagesState: StateFlow<UiState<List<RoomMessage>>> = combine(
+        _selectedRoomId.flatMapLatest { roomId ->
             if (roomId.isNullOrBlank()) {
-                flowOf(UiState.Success(emptyList()))
+                flowOf(emptyList())
             } else {
                 repository.observeMessages(roomId)
-                    .map<List<RoomMessage>, UiState<List<RoomMessage>>> { UiState.Success(it) }
-                    .catch { error ->
-                        if (error is CancellationException) throw error
-                        Log.w(TAG, "Error observing messages", error)
-                        emit(UiState.Error(error.localizedMessage ?: "Failed to load messages"))
-                    }
             }
+        },
+        publicProfiles
+    ) { messages, profiles ->
+        val byUid = profiles.associateBy { it.userId }
+        messages.map { msg ->
+            if (!msg.senderPhotoUrl.isNullOrBlank()) msg
+            else {
+                val peerPhoto = byUid[msg.senderId]?.photoUrl?.takeIf { it.isNotBlank() }
+                if (peerPhoto != null) msg.copy(senderPhotoUrl = peerPhoto) else msg
+            }
+        }
+    }
+        .map<List<RoomMessage>, UiState<List<RoomMessage>>> { UiState.Success(it) }
+        .catch { error ->
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Error observing messages", error)
+            emit(UiState.Error(error.localizedMessage ?: "Failed to load messages"))
         }
         .stateIn(
             scope = viewModelScope,
@@ -367,6 +400,40 @@ class RoomsViewModel(
                     }
             }
         }
+        viewModelScope.launch {
+            combine(
+                _selectedRoomId,
+                _isOnMessagesScreen,
+                activeMessagesState,
+                userProfile
+            ) { roomId, onMessages, state, profile ->
+                Triple(roomId to onMessages, state, profile.readReceiptsEnabled)
+            }.collect { (roomAndActive, state, readReceiptsEnabled) ->
+                val (roomId, onMessages) = roomAndActive
+                repository.setActiveOpenRoom(if (onMessages) roomId else null)
+                if (onMessages && !roomId.isNullOrBlank() && state is UiState.Success) {
+                    val incomingIds = state.data
+                        .asSequence()
+                        .filter {
+                            it.senderId != currentUserId &&
+                                !it.status.equals("seen", ignoreCase = true) &&
+                                it.id !in markedSeenMessageIds
+                        }
+                        .map { it.id }
+                        .toList()
+                    if (incomingIds.isNotEmpty()) {
+                        repository.markRoomRead(roomId)
+                        if (readReceiptsEnabled) {
+                            markedSeenMessageIds.addAll(incomingIds)
+                            val markResult = repository.markMessagesSeen(roomId, incomingIds)
+                            if (markResult.isFailure) {
+                                markedSeenMessageIds.removeAll(incomingIds.toSet())
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun extractFirestoreException(error: Throwable): FirebaseFirestoreException? =
@@ -374,12 +441,61 @@ class RoomsViewModel(
             .filterIsInstance<FirebaseFirestoreException>()
             .firstOrNull()
 
+    private fun enrichRoomWithPublicProfiles(
+        room: ChatRoom,
+        profiles: List<PublicUserProfile>,
+        nowMillis: Long
+    ): ChatRoom {
+        if (room.chatKind != ChatKind.DIRECT || profiles.isEmpty()) return room
+        val peerUid = room.memberUids.firstOrNull {
+            it.isNotBlank() && it != currentUserId && it != LocalProfilePreferences.LOCAL_USER_ID
+        }
+        val cleanHandle = room.handle.trim().removePrefix("@")
+        val cleanTitle = room.title.trim().removePrefix("@")
+        val peerProfile = when {
+            peerUid != null -> profiles.firstOrNull { it.userId == peerUid }
+            cleanHandle.isNotBlank() -> profiles.firstOrNull {
+                it.username.trim().removePrefix("@").equals(cleanHandle, ignoreCase = true)
+            }
+            cleanTitle.isNotBlank() -> profiles.firstOrNull {
+                it.username.trim().removePrefix("@").equals(cleanTitle, ignoreCase = true) ||
+                    it.displayName.trim().equals(cleanTitle, ignoreCase = true)
+            }
+            else -> null
+        } ?: return room
+
+        val liveOnline = peerProfile.isOnline &&
+            peerProfile.lastActiveAtMillis > 0L &&
+            (nowMillis - peerProfile.lastActiveAtMillis) <= FirestoreChatSyncService.PRESENCE_STALE_WINDOW_MS
+        val statusLabel = when {
+            liveOnline -> "Active now"
+            peerProfile.lastActiveAtMillis > 0L -> formatLastActiveStatus(peerProfile.lastActiveAtMillis, nowMillis)
+            else -> room.onlineStatusText
+        }
+        return room.copy(
+            photoUrl = peerProfile.photoUrl.ifBlank { room.photoUrl },
+            isOnline = liveOnline,
+            onlineStatusText = statusLabel
+        )
+    }
+
+    private fun formatLastActiveStatus(lastActiveMillis: Long, nowMillis: Long): String {
+        val diff = (nowMillis - lastActiveMillis).coerceAtLeast(0L)
+        return when {
+            diff < 60_000L -> "Active just now"
+            diff < 3_600_000L -> "Active ${diff / 60_000L}m ago"
+            diff < 86_400_000L -> "Active ${diff / 3_600_000L}h ago"
+            else -> "Active ${diff / 86_400_000L}d ago"
+        }
+    }
+
     private fun setSelectedRoom(roomId: String?) {
         val previousTypingRoom = activeTypingRoom
         if (previousTypingRoom != null && previousTypingRoom.id != roomId) {
             stopTyping(previousTypingRoom)
         }
         _selectedRoomId.value = roomId
+        repository.setActiveOpenRoom(if (_isOnMessagesScreen.value) roomId else null)
         _replyingToMessage.value = null
         _editingMessage.value = null
         selectionPreferences?.setLastRoomId(currentUserId, roomId)
@@ -404,6 +520,18 @@ class RoomsViewModel(
 
     fun setOnMessagesScreen(active: Boolean) {
         _isOnMessagesScreen.value = active
+        repository.setActiveOpenRoom(if (active) _selectedRoomId.value else null)
+        val roomId = _selectedRoomId.value
+        if (active && !roomId.isNullOrBlank()) {
+            viewModelScope.launch { repository.markRoomRead(roomId) }
+        }
+    }
+
+    fun setUserOnlinePresence(isOnline: Boolean) {
+        if (currentUserId == LocalProfilePreferences.LOCAL_USER_ID) return
+        viewModelScope.launch {
+            repository.setUserOnlinePresence(isOnline)
+        }
     }
 
     fun openRoom(roomId: String?) {
@@ -525,6 +653,21 @@ class RoomsViewModel(
         selectOnCreate: Boolean = true,
         onCreated: (String) -> Unit = {}
     ) {
+        if (chatKind == ChatKind.DIRECT && initialMembers.isEmpty()) {
+            val cleanHandle = title.trim().ifBlank { topic.trim() }.removePrefix("@")
+            openOrCreateDirectMessage(
+                targetUid = null,
+                targetUsername = cleanHandle,
+                targetDisplayName = cleanHandle,
+                onOpened = { roomId ->
+                    if (!selectOnCreate) {
+                        setSelectedRoom(null)
+                    }
+                    onCreated(roomId)
+                }
+            )
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
             _actionError.value = null
@@ -561,6 +704,7 @@ class RoomsViewModel(
         targetUid: String?,
         targetUsername: String,
         targetDisplayName: String = "",
+        targetPhotoUrl: String = "",
         onOpened: (String) -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -569,7 +713,8 @@ class RoomsViewModel(
             val result = repository.openOrCreateDirectMessage(
                 targetUid = targetUid,
                 targetUsername = targetUsername,
-                targetDisplayName = targetDisplayName
+                targetDisplayName = targetDisplayName,
+                targetPhotoUrl = targetPhotoUrl
             )
             _isBusy.value = false
             result.onSuccess { roomId ->
@@ -1239,7 +1384,10 @@ class RoomsViewModel(
     fun setTwoStepPin(enabled: Boolean, pin: String) = repository.setTwoStepPin(enabled, pin)
     fun setContactSyncEnabled(enabled: Boolean) = repository.setContactSyncEnabled(enabled)
     fun setReadReceiptsEnabled(enabled: Boolean) = repository.setReadReceiptsEnabled(enabled)
-    fun setLastSeenVisibility(visibility: String) = repository.setLastSeenVisibility(visibility)
+    fun setLastSeenVisibility(visibility: String) {
+        repository.setLastSeenVisibility(visibility)
+        setUserOnlinePresence(visibility != "Nobody")
+    }
     fun setDefaultDisappearSeconds(seconds: Int) = repository.setDefaultDisappearSeconds(seconds)
     fun terminateSession(sessionId: String) = repository.terminateSession(sessionId)
     fun terminateAllOtherSessions() = repository.terminateAllOtherSessions()

@@ -391,6 +391,7 @@ fun ForwardMessageDialog(
                             seedKey = room.id,
                             chatKind = room.chatKind,
                             avatarKey = room.avatarKey,
+                            photoUrl = room.photoUrl.takeIf { it.isNotBlank() },
                             size = 38.dp
                         )
                         Column(modifier = Modifier.weight(1f)) {

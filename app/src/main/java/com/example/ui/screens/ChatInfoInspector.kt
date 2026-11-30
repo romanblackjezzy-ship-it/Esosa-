@@ -185,6 +185,7 @@ fun ChatInfoInspectorPanel(
                         seedKey = room.id,
                         chatKind = room.chatKind,
                         avatarKey = room.avatarKey,
+                        photoUrl = room.photoUrl.takeIf { it.isNotBlank() },
                         isOnline = room.isOnline,
                         size = 76.dp
                     )

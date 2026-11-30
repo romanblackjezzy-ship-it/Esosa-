@@ -2,6 +2,7 @@ package com.example.data.remote
 
 import com.example.data.model.ChatKind
 import com.example.data.model.ChatRoom
+import com.example.data.model.PublicUserProfile
 import com.example.data.model.RoomMessage
 import com.example.data.model.RoomTypingStatus
 import com.example.data.model.UserProfile
@@ -522,6 +523,78 @@ open class FirestoreChatSyncService(
         }
     }
 
+    open fun observePublicProfiles(limitCount: Long = 100L): Flow<List<PublicUserProfile>> = callbackFlow {
+        val listener = db.collection(PUBLIC_PROFILES_COLLECTION)
+            .limit(limitCount)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    FirestoreErrorHandler.handleFirestoreError(
+                        error = error,
+                        operationType = OperationType.LIST,
+                        path = PUBLIC_PROFILES_COLLECTION,
+                        auth = auth
+                    )
+                    return@addSnapshotListener
+                }
+                val profiles = snapshot?.documents.orEmpty()
+                    .mapNotNull { FirestoreSnapshotMappers.parsePublicProfile(it) }
+                trySend(profiles)
+            }
+        awaitClose { listener.remove() }
+    }
+
+    suspend fun updateOnlinePresence(
+        uid: String,
+        isOnline: Boolean,
+        displayName: String,
+        username: String,
+        bio: String,
+        photoUrl: String?
+    ): Result<Unit> {
+        val path = "$PUBLIC_PROFILES_COLLECTION/$uid"
+        return try {
+            val pubRef = db.collection(PUBLIC_PROFILES_COLLECTION).document(uid)
+            val existingPub = pubRef.get().await()
+            if (!existingPub.exists()) {
+                val safeDisplayName = displayName.trim().ifBlank { "Esosa User" }.take(80)
+                val cleanUsername = username.trim().removePrefix("@").take(32)
+                val lower = cleanUsername.lowercase()
+                val cleanBio = bio.trim().take(200)
+                val cleanPhoto = photoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(2000)
+                val payload = linkedMapOf<String, Any>(
+                    "userId" to uid,
+                    "displayName" to safeDisplayName,
+                    "bio" to cleanBio,
+                    "isOnline" to isOnline,
+                    "lastActiveAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (cleanUsername.isNotBlank()) {
+                    payload["username"] = cleanUsername
+                    payload["usernameLower"] = lower
+                }
+                if (cleanPhoto != null) {
+                    payload["photoUrl"] = cleanPhoto
+                }
+                pubRef.set(payload).await()
+            } else {
+                pubRef.update(
+                    mapOf(
+                        "isOnline" to isOnline,
+                        "lastActiveAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, path, auth)
+            Result.failure(e)
+        }
+    }
+
     open fun observeUserRooms(uid: String): Flow<List<FirestoreChatRoomDto>> = callbackFlow {
         val query = db.collection(ROOMS_COLLECTION)
             .whereArrayContains("memberUids", uid)
@@ -598,6 +671,7 @@ open class FirestoreChatSyncService(
         targetUid: String?,
         targetHandle: String,
         targetDisplayName: String,
+        targetPhotoUrl: String = "",
         currentDisplayName: String,
         roomCode: String
     ): Result<ChatRoom> {
@@ -625,6 +699,19 @@ open class FirestoreChatSyncService(
         }
 
         return try {
+            val peerPublicProfile = if (candidateTargetUid != null) {
+                runCatching {
+                    FirestoreSnapshotMappers.parsePublicProfile(
+                        db.collection(PUBLIC_PROFILES_COLLECTION).document(candidateTargetUid).get().await()
+                    )
+                }.getOrNull()
+            } else null
+
+            val resolvedPeerName = peerPublicProfile?.displayName?.takeIf { it.isNotBlank() } ?: cleanTargetTitle
+            val resolvedPeerPhoto = peerPublicProfile?.photoUrl?.takeIf { it.isNotBlank() } ?: targetPhotoUrl.trim()
+            val resolvedPeerOnline = peerPublicProfile?.isOnline == true &&
+                (System.currentTimeMillis() - peerPublicProfile.lastActiveAtMillis) <= PRESENCE_STALE_WINDOW_MS
+
             val existingSnap = db.collection(ROOMS_COLLECTION).document(deterministicId).get().await()
             if (existingSnap.exists()) {
                 val dto = FirestoreSnapshotMappers.parseChatRoom(existingSnap)
@@ -647,9 +734,10 @@ open class FirestoreChatSyncService(
                             lastMessageAtMillis = lastAt,
                             createdAtMillis = created,
                             updatedAtMillis = updated,
+                            photoUrl = resolvedPeerPhoto,
                             handle = dto.handle,
-                            isOnline = true,
-                            onlineStatusText = "online",
+                            isOnline = resolvedPeerOnline,
+                            onlineStatusText = if (resolvedPeerOnline) "Active now" else "",
                             memberNames = dto.memberNames,
                             adminNames = dto.adminNames,
                             isPublic = dto.isPublic
@@ -666,12 +754,12 @@ open class FirestoreChatSyncService(
             }
             val memberNames = listOf(
                 currentDisplayName.trim().ifBlank { "You" }.take(40),
-                cleanTargetTitle.take(40)
+                resolvedPeerName.take(40)
             ).distinct()
-            val handleLabel = if (cleanHandle.isNotBlank()) "@$cleanHandle" else cleanTargetTitle
+            val handleLabel = if (cleanHandle.isNotBlank()) "@$cleanHandle" else resolvedPeerName
             val newRoom = ChatRoom(
                 id = deterministicId,
-                title = cleanTargetTitle,
+                title = resolvedPeerName,
                 topic = handleLabel.take(160),
                 chatKind = ChatKind.DIRECT,
                 roomCode = roomCode.take(16).ifBlank { "DMCHAT" },
@@ -683,9 +771,10 @@ open class FirestoreChatSyncService(
                 lastMessageAtMillis = now,
                 createdAtMillis = now,
                 updatedAtMillis = now,
-                handle = cleanHandle.ifBlank { cleanTargetTitle }.take(120),
-                isOnline = true,
-                onlineStatusText = "online",
+                photoUrl = resolvedPeerPhoto,
+                handle = cleanHandle.ifBlank { resolvedPeerName }.take(120),
+                isOnline = resolvedPeerOnline,
+                onlineStatusText = if (resolvedPeerOnline) "Active now" else "",
                 memberNames = memberNames,
                 adminNames = emptyList(),
                 isPublic = false
@@ -931,6 +1020,33 @@ open class FirestoreChatSyncService(
         }
     }
 
+    suspend fun markMessagesAsSeen(
+        roomId: String,
+        messageIds: List<String>
+    ): Result<Unit> {
+        val cleanIds = messageIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleanIds.isEmpty()) return Result.success(Unit)
+        val colPath = "$ROOMS_COLLECTION/$roomId/$MESSAGES_COLLECTION"
+        return try {
+            val messagesRef = db.collection(ROOMS_COLLECTION)
+                .document(roomId)
+                .collection(MESSAGES_COLLECTION)
+            cleanIds.chunked(200).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { messageId ->
+                    batch.update(messagesRef.document(messageId), mapOf("status" to "seen"))
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, colPath, auth)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteMessage(roomId: String, messageId: String): Result<Unit> {
         val msgPath = "$ROOMS_COLLECTION/$roomId/$MESSAGES_COLLECTION/$messageId"
         return try {
@@ -1065,6 +1181,7 @@ open class FirestoreChatSyncService(
         const val MESSAGES_COLLECTION = "messages"
         const val TYPING_COLLECTION = "typing"
         internal const val TYPING_STALE_WINDOW_MS = 20_000L
+        internal const val PRESENCE_STALE_WINDOW_MS = 5 * 60_000L
         private const val TYPING_EXPIRY_POLL_MS = 2_500L
         private const val USERNAME_WINDOW_MS = UserProfile.USERNAME_CHANGE_WINDOW_MILLIS
         private val ROOM_CODE_REGEX = Regex("^[A-Za-z0-9_\\-]+$")

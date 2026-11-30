@@ -161,6 +161,7 @@ service cloud.firestore {
              (!('attachmentName' in data) || (data.attachmentName is string && data.attachmentName.size() <= 120)) &&
              (!('attachmentSizeLabel' in data) || (data.attachmentSizeLabel is string && data.attachmentSizeLabel.size() <= 40)) &&
              (!('isEdited' in data) || data.isEdited is bool) &&
+             (!('status' in data) || data.status in ['sent', 'delivered', 'seen']) &&
              data.text is string && data.text.size() <= 4000 &&
              (data.text.size() >= 1 || ('imageUrl' in data)) &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 25 &&
@@ -1007,10 +1008,12 @@ service cloud.firestore {
              (!('usernameLower' in data) || (data.usernameLower is string && data.usernameLower.size() <= 40)) &&
              (!('bio' in data) || (data.bio is string && data.bio.size() <= 200)) &&
              (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 2000)) &&
+             (!('isOnline' in data) || data.isOnline is bool) &&
+             (!('lastActiveAt' in data) || (data.lastActiveAt is timestamp && data.lastActiveAt <= request.time)) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    // 14. Public User Profiles (safe subset for cross-user viewing: displayName, username, bio, photoUrl)
+    // 14. Public User Profiles (safe subset for cross-user viewing: displayName, username, bio, photoUrl, presence)
     match /public_profiles/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
       allow list: if isSignedIn();
@@ -1020,7 +1023,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'username', 'usernameLower', 'bio', 'photoUrl', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'username', 'usernameLower', 'bio', 'photoUrl', 'isOnline', 'lastActiveAt', 'updatedAt']) &&
                        isValidPublicProfile(incoming());
 
       allow update: if isSignedIn() &&
@@ -1028,7 +1031,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        isValidPublicProfile(incoming()) &&
                        incoming().userId == existing().userId &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'usernameLower', 'bio', 'photoUrl', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'usernameLower', 'bio', 'photoUrl', 'isOnline', 'lastActiveAt', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }

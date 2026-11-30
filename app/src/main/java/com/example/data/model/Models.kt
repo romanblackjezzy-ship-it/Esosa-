@@ -123,7 +123,9 @@ data class PublicUserProfile(
     val displayName: String = "",
     val username: String = "",
     val bio: String = "",
-    val photoUrl: String = ""
+    val photoUrl: String = "",
+    val isOnline: Boolean = false,
+    val lastActiveAtMillis: Long = 0L
 )
 
 data class ChatRoom(
@@ -144,6 +146,7 @@ data class ChatRoom(
     val createdAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L,
     val avatarKey: String = "",
+    val photoUrl: String = "",
     val handle: String = "",
     val isArchived: Boolean = false,
     val isMuted: Boolean = false,
@@ -192,12 +195,14 @@ data class RoomMessage(
     val roomId: String = "",
     val senderId: String = "",
     val senderName: String = "",
+    val senderPhotoUrl: String? = null,
     val text: String = "",
     val imageUrl: String? = null,
     val storagePath: String? = null,
     val messageType: String = "text",
     val reactions: Map<String, List<String>> = emptyMap(),
     val isRead: Boolean = true,
+    val status: String = "",
     val createdAtMillis: Long = 0L,
     val replyToMessageId: String? = null,
     val replyToSenderName: String? = null,

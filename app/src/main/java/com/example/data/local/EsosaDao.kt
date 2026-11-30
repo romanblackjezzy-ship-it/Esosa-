@@ -142,6 +142,9 @@ interface EsosaDao {
     @Query("UPDATE room_messages SET isSynced = 1 WHERE id = :messageId")
     suspend fun markMessageSynced(messageId: String)
 
+    @Query("UPDATE room_messages SET status = :status, isRead = 1 WHERE id IN (:messageIds)")
+    suspend fun markRoomMessagesStatus(messageIds: List<String>, status: String)
+
     @Query("DELETE FROM room_messages WHERE id = :messageId")
     suspend fun deleteRoomMessageById(messageId: String)
 

@@ -27,6 +27,7 @@ import com.example.data.model.ChatRoom
 import com.example.data.model.ChatWallpaper
 import com.example.data.model.EsosaReactions
 import com.example.data.model.MessageSearchHit
+import com.example.data.model.PublicUserProfile
 import com.example.data.model.RoomMessage
 import com.example.data.model.RoomTypingStatus
 import com.example.data.model.StoryItem
@@ -60,9 +61,19 @@ class ChatRepository(
     private val photoStorageService: FirebasePhotoStorageService? = null,
     private val typingSync: RoomTypingSync? = syncService
 ) {
+    @Volatile
+    private var activeOpenRoomId: String? = null
+
+    fun setActiveOpenRoom(roomId: String?) {
+        activeOpenRoomId = roomId
+    }
+
     fun currentUserId(): String =
         auth?.currentUser?.uid
             ?: profilePreferences.getProfile().userId.ifBlank { LocalProfilePreferences.LOCAL_USER_ID }
+
+    fun observePublicProfiles(limitCount: Long = 100L): Flow<List<PublicUserProfile>> =
+        syncService?.observePublicProfiles(limitCount) ?: emptyFlow()
 
     fun observeUserProfile(): Flow<UserProfile> = profilePreferences.profileFlow
 
@@ -135,6 +146,27 @@ class ChatRepository(
             val myName = profilePreferences.getProfile().displayName
             val isMine = senderName.isNotBlank() && myName.isNotBlank() && senderName == myName
             val kind = ChatKind.fromId(dto.chatKind)
+            val isViewingRoom = dto.id == activeOpenRoomId
+            val hasNewIncomingMessage = dto.lastMessageText.isNotBlank() &&
+                dto.lastMessageText != "Direct chat started" &&
+                !isMine &&
+                (
+                    (existing != null && lastAtMillis > existing.lastMessageAtMillis) ||
+                        (existing == null && dto.ownerId != uid)
+                    )
+            val nextUnreadCount = when {
+                isViewingRoom -> 0
+                hasNewIncomingMessage -> (existing?.unreadCount ?: 0) + 1
+                else -> existing?.unreadCount ?: 0
+            }
+            val resolvedLastIsMine = if (existing == null ||
+                lastAtMillis != existing.lastMessageAtMillis ||
+                dto.lastMessageText != existing.lastMessageText
+            ) {
+                isMine
+            } else {
+                existing.lastMessageIsMine
+            }
             ChatRoomEntity(
                 id = dto.id,
                 title = dto.title,
@@ -145,23 +177,24 @@ class ChatRepository(
                 memberUidsJson = StringListJsonCodec.encode(dto.memberUids),
                 memberCount = maxOf(dto.memberUids.size, dto.memberNames.size, 1),
                 isPinned = existing?.isPinned ?: false,
-                unreadCount = existing?.unreadCount ?: 0,
+                unreadCount = nextUnreadCount,
                 lastMessageText = dto.lastMessageText,
                 lastMessageSenderName = senderName,
-                lastMessageIsMine = existing?.lastMessageIsMine ?: isMine,
+                lastMessageIsMine = resolvedLastIsMine,
                 lastMessageAtMillis = lastAtMillis,
                 createdAtMillis = createdMillis,
                 updatedAtMillis = updatedMillis,
                 avatarKey = existing?.avatarKey ?: "",
+                photoUrl = existing?.photoUrl ?: "",
                 handle = dto.handle,
                 isArchived = existing?.isArchived ?: false,
                 isMuted = existing?.isMuted ?: false,
-                isOnline = existing?.isOnline ?: (kind == ChatKind.DIRECT),
+                isOnline = existing?.isOnline ?: false,
                 onlineStatusText = existing?.onlineStatusText ?: when (kind) {
                     ChatKind.CHANNEL -> if (dto.isPublic) "Public Channel" else "Private Channel"
-                    ChatKind.DIRECT -> "online"
+                    ChatKind.DIRECT -> ""
                     ChatKind.GROUP -> "${maxOf(dto.memberUids.size, 1)} members"
-                    ChatKind.SAVED -> "Direct"
+                    ChatKind.SAVED -> ""
                 },
                 disappearingSeconds = dto.disappearingSeconds,
                 pinnedMessageId = dto.pinnedMessageId ?: existing?.pinnedMessageId,
@@ -202,12 +235,14 @@ class ChatRepository(
                 roomId = dto.roomId,
                 senderId = dto.senderId,
                 senderName = dto.senderName,
+                senderPhotoUrl = dto.senderPhotoUrl ?: existing?.senderPhotoUrl,
                 text = dto.text,
                 imageUrl = dto.imageUrl ?: existing?.imageUrl,
                 storagePath = dto.storagePath ?: existing?.storagePath,
                 messageType = dto.messageType,
+                status = dto.status.ifBlank { existing?.status ?: "sent" },
                 reactionsJson = ReactionsJsonCodec.encode(dto.reactions),
-                isRead = existing?.isRead ?: true,
+                isRead = dto.status == "seen" || (existing?.isRead ?: false),
                 createdAtMillis = createdMillis,
                 replyToMessageId = dto.replyToMessageId ?: existing?.replyToMessageId,
                 replyToSenderName = dto.replyToSenderName ?: existing?.replyToSenderName,
@@ -481,8 +516,46 @@ class ChatRepository(
             entities.map { it.toDomain() }.groupBy { it.postId }
         }
 
+    suspend fun setUserOnlinePresence(isOnline: Boolean): Result<Unit> {
+        val uid = currentUserId()
+        if (uid == LocalProfilePreferences.LOCAL_USER_ID || syncService == null) {
+            return Result.success(Unit)
+        }
+        val profile = profilePreferences.getProfile()
+        val effectiveOnline = isOnline && profile.lastSeenVisibility != "Nobody"
+        return runFirestoreWrite {
+            syncService.updateOnlinePresence(
+                uid = uid,
+                isOnline = effectiveOnline,
+                displayName = profile.displayName,
+                username = profile.username,
+                bio = profile.bio,
+                photoUrl = profile.photoUrl
+            )
+        }
+    }
+
     suspend fun markRoomRead(roomId: String) {
         runCatching { dao.clearRoomUnreadCount(roomId) }
+    }
+
+    suspend fun markMessagesSeen(roomId: String, messageIds: List<String>): Result<Unit> {
+        val cleanIds = messageIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleanIds.isEmpty()) return Result.success(Unit)
+        runCatching {
+            cleanIds.chunked(200).forEach { chunk ->
+                dao.markRoomMessagesStatus(chunk, "seen")
+            }
+        }
+        val uid = currentUserId()
+        if (uid == LocalProfilePreferences.LOCAL_USER_ID || syncService == null) {
+            return Result.success(Unit)
+        }
+        val room = dao.getRoomById(roomId) ?: return Result.success(Unit)
+        if (room.ownerId.isBlank()) return Result.success(Unit)
+        return runFirestoreWrite {
+            syncService.markMessagesAsSeen(roomId, cleanIds)
+        }
     }
 
     suspend fun togglePinRoom(roomId: String): Result<Unit> = runCatching {
@@ -693,12 +766,12 @@ class ChatRepository(
                 createdAtMillis = now,
                 updatedAtMillis = now,
                 handle = handle,
-                isOnline = chatKind == ChatKind.DIRECT,
+                isOnline = false,
                 onlineStatusText = when (chatKind) {
                     ChatKind.CHANNEL -> if (isPublic) "Public Channel" else "Private Channel"
-                    ChatKind.DIRECT -> "online"
+                    ChatKind.DIRECT -> ""
                     ChatKind.GROUP -> "${members.size} members"
-                    ChatKind.SAVED -> "Personal cloud storage"
+                    ChatKind.SAVED -> ""
                 },
                 memberNames = members,
                 adminNames = admins,
@@ -734,7 +807,8 @@ class ChatRepository(
     suspend fun openOrCreateDirectMessage(
         targetUid: String?,
         targetUsername: String,
-        targetDisplayName: String = ""
+        targetDisplayName: String = "",
+        targetPhotoUrl: String = ""
     ): Result<String> {
         val cleanHandle = targetUsername.trim().removePrefix("@").take(80)
         val cleanTargetUid = targetUid?.trim()?.takeIf {
@@ -770,6 +844,10 @@ class ChatRepository(
             if (existingDm.isArchived) {
                 dao.updateRoomArchived(existingDm.id, false, System.currentTimeMillis())
             }
+            val cleanPhoto = targetPhotoUrl.trim()
+            if (cleanPhoto.isNotBlank() && existingDm.photoUrl.isBlank()) {
+                dao.upsertRoom(existingDm.copy(photoUrl = cleanPhoto).toEntity())
+            }
             return Result.success(existingDm.id)
         }
 
@@ -783,6 +861,7 @@ class ChatRepository(
                 targetUid = cleanTargetUid,
                 targetHandle = cleanHandle,
                 targetDisplayName = resolvedTitle,
+                targetPhotoUrl = targetPhotoUrl.trim(),
                 currentDisplayName = myProfile.displayName,
                 roomCode = generateRoomCode()
             )
@@ -813,9 +892,10 @@ class ChatRepository(
             lastMessageAtMillis = now,
             createdAtMillis = now,
             updatedAtMillis = now,
+            photoUrl = targetPhotoUrl.trim(),
             handle = cleanHandle.ifBlank { resolvedTitle },
-            isOnline = true,
-            onlineStatusText = "online",
+            isOnline = false,
+            onlineStatusText = "",
             memberNames = listOf("You", resolvedTitle).distinct(),
             adminNames = emptyList(),
             isPublic = false
@@ -861,10 +941,12 @@ class ChatRepository(
                 roomId = room.id,
                 senderId = uid,
                 senderName = senderDisplayName,
+                senderPhotoUrl = profile.photoUrl.takeIf { it.isNotBlank() },
                 text = text,
                 imageUrl = null,
                 storagePath = null,
                 messageType = messageType,
+                status = "sent",
                 reactionsJson = "{}",
                 isRead = true,
                 createdAtMillis = now,
@@ -959,10 +1041,12 @@ class ChatRepository(
                 roomId = room.id,
                 senderId = uid,
                 senderName = senderDisplayName,
+                senderPhotoUrl = profile.photoUrl.takeIf { it.isNotBlank() },
                 text = "Voice note",
                 imageUrl = audioDownloadUrl,
                 storagePath = audioStoragePath,
                 messageType = "voice",
+                status = "sent",
                 reactionsJson = "{}",
                 isRead = true,
                 createdAtMillis = now,
@@ -1115,10 +1199,12 @@ class ChatRepository(
                 roomId = room.id,
                 senderId = uid,
                 senderName = senderDisplayName,
+                senderPhotoUrl = profile.photoUrl.takeIf { it.isNotBlank() },
                 text = caption,
                 imageUrl = imageUrl,
                 storagePath = storagePath,
                 messageType = "image",
+                status = "sent",
                 reactionsJson = "{}",
                 isRead = true,
                 createdAtMillis = now,
@@ -1247,10 +1333,12 @@ class ChatRepository(
                 roomId = room.id,
                 senderId = uid,
                 senderName = senderDisplayName,
+                senderPhotoUrl = profile.photoUrl.takeIf { it.isNotBlank() },
                 text = caption.ifBlank { "Video" },
                 imageUrl = videoUrl,
                 storagePath = storagePath,
                 messageType = "document",
+                status = "sent",
                 attachmentName = attachmentName,
                 attachmentSizeLabel = sizeLabel.take(40),
                 reactionsJson = "{}",
@@ -1331,10 +1419,12 @@ class ChatRepository(
                 roomId = targetRoom.id,
                 senderId = uid,
                 senderName = senderDisplayName,
+                senderPhotoUrl = profile.photoUrl.takeIf { it.isNotBlank() },
                 text = sourceMessage.text,
                 imageUrl = sourceMessage.imageUrl,
                 storagePath = null,
                 messageType = sourceMessage.messageType,
+                status = "sent",
                 reactionsJson = "{}",
                 isRead = true,
                 createdAtMillis = now,
@@ -1673,6 +1763,7 @@ class ChatRepository(
         createdAtMillis = createdAtMillis,
         updatedAtMillis = updatedAtMillis,
         avatarKey = avatarKey,
+        photoUrl = photoUrl,
         handle = handle,
         isArchived = isArchived,
         isMuted = isMuted,

@@ -194,6 +194,7 @@ fun ConversationMessageBubble(
                     title = message.senderName,
                     seedKey = message.senderId,
                     chatKind = ChatKind.DIRECT,
+                    photoUrl = message.senderPhotoUrl?.takeIf { it.isNotBlank() },
                     size = 32.dp
                 )
             } else {
@@ -604,13 +605,15 @@ fun ConversationMessageBubble(
                     modifier = Modifier.testTag("room_message_timestamp_${message.id}")
                 )
                 if (isMine && isLastInGroup) {
+                    val isSeen = message.status.equals("seen", ignoreCase = true)
                     Text(
-                        text = "Seen",
+                        text = if (isSeen) "Seen" else "Sent",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium
                         ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (isSeen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("room_message_status_${message.id}")
                     )
                 }
             }

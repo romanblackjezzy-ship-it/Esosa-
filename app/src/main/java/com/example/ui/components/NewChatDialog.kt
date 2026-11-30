@@ -32,15 +32,20 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.ChatKind
+import com.example.data.model.PublicUserProfile
+import com.example.data.remote.FirestoreChatSyncService
 import com.example.ui.theme.InstagramBlue
 import com.example.ui.theme.InstagramStoryGradient
+import kotlin.math.abs
 
 data class SuggestedContact(
     val username: String,
     val displayName: String,
     val subtitle: String = "Suggested for you",
     val isOnline: Boolean = false,
-    val seedColorIndex: Int = 0
+    val seedColorIndex: Int = 0,
+    val uid: String? = null,
+    val photoUrl: String = ""
 )
 
 val SUGGESTED_DM_CONTACTS = listOf(
@@ -67,7 +72,10 @@ fun NewChatDialog(
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (title: String, topic: String, kind: ChatKind) -> Unit,
-    onJoinByCode: (String) -> Unit
+    onJoinByCode: (String) -> Unit,
+    publicProfiles: List<PublicUserProfile> = emptyList(),
+    currentUserId: String = "",
+    onSelectDirectProfile: ((SuggestedContact) -> Unit)? = null
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedUsername by remember { mutableStateOf<String?>(null) }
@@ -79,11 +87,43 @@ fun NewChatDialog(
     val trimmedSearch = searchQuery.trim().removePrefix("@")
     val trimmedCode = roomCodeInput.trim()
 
-    val filteredContacts = remember(trimmedSearch) {
+    val allContacts = remember(publicProfiles, currentUserId) {
+        val now = System.currentTimeMillis()
+        val liveContacts = publicProfiles.asSequence()
+            .filter { it.userId.isNotBlank() && it.userId != currentUserId }
+            .mapNotNull { profile ->
+                val cleanUsername = profile.username.trim().removePrefix("@").ifBlank {
+                    profile.displayName.trim().lowercase().replace(Regex("[^a-z0-9._-]+"), "_")
+                }
+                if (cleanUsername.isBlank()) return@mapNotNull null
+                val liveOnline = profile.isOnline &&
+                    profile.lastActiveAtMillis > 0L &&
+                    (now - profile.lastActiveAtMillis) <= FirestoreChatSyncService.PRESENCE_STALE_WINDOW_MS
+                val subtitle = when {
+                    liveOnline -> "Active now"
+                    profile.bio.isNotBlank() -> profile.bio.take(36)
+                    else -> "Tap to chat"
+                }
+                SuggestedContact(
+                    username = cleanUsername,
+                    displayName = profile.displayName.ifBlank { cleanUsername },
+                    subtitle = subtitle,
+                    isOnline = liveOnline,
+                    seedColorIndex = abs(profile.userId.hashCode()) % AVATAR_GRADIENTS.size,
+                    uid = profile.userId,
+                    photoUrl = profile.photoUrl
+                )
+            }
+            .toList()
+        val seenHandles = liveContacts.mapTo(hashSetOf()) { it.username.lowercase() }
+        liveContacts + SUGGESTED_DM_CONTACTS.filterNot { it.username.lowercase() in seenHandles }
+    }
+
+    val filteredContacts = remember(trimmedSearch, allContacts) {
         if (trimmedSearch.isBlank()) {
-            SUGGESTED_DM_CONTACTS
+            allContacts
         } else {
-            SUGGESTED_DM_CONTACTS.filter {
+            allContacts.filter {
                 it.username.contains(trimmedSearch, ignoreCase = true) ||
                     it.displayName.contains(trimmedSearch, ignoreCase = true)
             }
@@ -154,7 +194,19 @@ fun NewChatDialog(
                                 0 -> {
                                     val target = selectedUsername ?: trimmedSearch
                                     if (target.isNotBlank()) {
-                                        onConfirm(target, "", ChatKind.DIRECT)
+                                        val matched = allContacts.firstOrNull {
+                                            it.username.equals(target, ignoreCase = true)
+                                        }
+                                        if (onSelectDirectProfile != null) {
+                                            onSelectDirectProfile(
+                                                matched ?: SuggestedContact(
+                                                    username = target,
+                                                    displayName = target
+                                                )
+                                            )
+                                        } else {
+                                            onConfirm(target, "", ChatKind.DIRECT)
+                                        }
                                     }
                                 }
                                 1 -> {
@@ -316,7 +368,16 @@ fun NewChatDialog(
                                         isSelected = isSelected,
                                         onClick = {
                                             selectedUsername = trimmedSearch
-                                            onConfirm(trimmedSearch, "", ChatKind.DIRECT)
+                                            if (onSelectDirectProfile != null) {
+                                                onSelectDirectProfile(
+                                                    SuggestedContact(
+                                                        username = trimmedSearch.lowercase(),
+                                                        displayName = trimmedSearch
+                                                    )
+                                                )
+                                            } else {
+                                                onConfirm(trimmedSearch, "", ChatKind.DIRECT)
+                                            }
                                         }
                                     )
                                 }
@@ -425,19 +486,30 @@ private fun ContactRow(
     ) {
         // Circular Avatar with online indicator
         Box(modifier = Modifier.size(46.dp)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(gradientColors)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = initials,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
+            if (contact.photoUrl.isNotBlank()) {
+                TelegramAvatarCircle(
+                    title = contact.displayName,
+                    seedKey = contact.uid ?: contact.username,
+                    chatKind = ChatKind.DIRECT,
+                    photoUrl = contact.photoUrl,
+                    isOnline = false,
+                    size = 46.dp
                 )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(gradientColors)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = initials,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                }
             }
             if (contact.isOnline) {
                 Box(

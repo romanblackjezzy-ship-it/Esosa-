@@ -6,6 +6,7 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 
 @Keep
@@ -41,6 +42,8 @@ data class FirestorePublicProfileDto(
     val usernameLower: String = "",
     val bio: String = "",
     val photoUrl: String = "",
+    @get:PropertyName("isOnline") @PropertyName("isOnline") val isOnline: Boolean = false,
+    @ServerTimestamp val lastActiveAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
@@ -88,6 +91,7 @@ data class FirestoreRoomMessageDto(
     val attachmentName: String? = null,
     val attachmentSizeLabel: String? = null,
     val isEdited: Boolean = false,
+    val status: String = "",
     val memberUids: List<String> = emptyList(),
     val reactions: Map<String, List<String>> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null
@@ -138,12 +142,15 @@ internal object FirestoreSnapshotMappers {
     fun parsePublicProfile(doc: DocumentSnapshot): PublicUserProfile? {
         if (!doc.exists()) return null
         val userId = doc.getString("userId")?.takeIf { it.isNotBlank() } ?: doc.id
+        val lastActiveTs = doc.getTimestamp("lastActiveAt", estimate) ?: doc.getTimestamp("updatedAt", estimate)
         return PublicUserProfile(
             userId = userId,
             displayName = doc.getString("displayName").orEmpty(),
             username = doc.getString("username").orEmpty(),
             bio = doc.getString("bio").orEmpty(),
-            photoUrl = doc.getString("photoUrl").orEmpty()
+            photoUrl = doc.getString("photoUrl").orEmpty(),
+            isOnline = doc.getBoolean("isOnline") ?: false,
+            lastActiveAtMillis = timestampToMillis(lastActiveTs, fallbackMillis = 0L)
         )
     }
 
@@ -196,6 +203,7 @@ internal object FirestoreSnapshotMappers {
             attachmentName = doc.getString("attachmentName"),
             attachmentSizeLabel = doc.getString("attachmentSizeLabel"),
             isEdited = doc.getBoolean("isEdited") ?: false,
+            status = doc.getString("status").orEmpty(),
             memberUids = parseStringList(doc.get("memberUids")),
             reactions = parseReactionsMap(doc.get("reactions")),
             createdAt = doc.getTimestamp("createdAt", estimate)

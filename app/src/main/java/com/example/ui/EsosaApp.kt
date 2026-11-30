@@ -582,21 +582,32 @@ private fun EsosaSocialShell(
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                val grantedNow = VoiceCallAudioController.hasMicrophonePermission(context)
-                hasMicPermission = grantedNow
-                roomsViewModel.updateCallMicPermission(grantedNow)
-                if (grantedNow && showMicRationaleDialog) {
-                    showMicRationaleDialog = false
-                    micPermanentlyDenied = false
-                    val pending = pendingCallRequest
-                    pendingCallRequest = null
-                    if (pending != null) executePendingCall(pending, granted = true)
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    roomsViewModel.setUserOnlinePresence(true)
+                    val grantedNow = VoiceCallAudioController.hasMicrophonePermission(context)
+                    hasMicPermission = grantedNow
+                    roomsViewModel.updateCallMicPermission(grantedNow)
+                    if (grantedNow && showMicRationaleDialog) {
+                        showMicRationaleDialog = false
+                        micPermanentlyDenied = false
+                        val pending = pendingCallRequest
+                        pendingCallRequest = null
+                        if (pending != null) executePendingCall(pending, granted = true)
+                    }
                 }
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP -> {
+                    roomsViewModel.setUserOnlinePresence(false)
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            roomsViewModel.setUserOnlinePresence(false)
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -641,6 +652,7 @@ private fun EsosaSocialShell(
     val roomBanner by roomsViewModel.inAppBanner.collectAsStateWithLifecycle()
 
     val roomsState by roomsViewModel.roomsState.collectAsStateWithLifecycle()
+    val publicProfiles by roomsViewModel.publicProfiles.collectAsStateWithLifecycle()
     val selectedRoomId by roomsViewModel.selectedRoomId.collectAsStateWithLifecycle()
     val activeRoom by roomsViewModel.activeRoom.collectAsStateWithLifecycle()
     val activeMessagesState by roomsViewModel.activeMessagesState.collectAsStateWithLifecycle()
@@ -956,10 +968,35 @@ private fun EsosaSocialShell(
                                 onMessageUser = { targetUid, handle ->
                                     viewingProfileHandle = null
                                     val cleanTarget = handle.trim().removePrefix("@").ifBlank { "user" }
+                                    val cleanTargetUid = targetUid.takeIf { it.isNotBlank() && !it.startsWith("user_") }
+                                    val matchingProfile = viewedPublicProfile?.takeIf {
+                                        (cleanTargetUid != null && it.userId == cleanTargetUid) ||
+                                            it.username.trim().removePrefix("@").equals(cleanTarget, ignoreCase = true)
+                                    } ?: publicProfiles.firstOrNull {
+                                        (cleanTargetUid != null && it.userId == cleanTargetUid) ||
+                                            it.username.trim().removePrefix("@").equals(cleanTarget, ignoreCase = true)
+                                    }
+                                    val postMatch = (postsState as? UiState.Success)?.data?.firstOrNull {
+                                        (cleanTargetUid != null && it.authorId == cleanTargetUid) ||
+                                            it.authorUsername.trim().removePrefix("@").equals(cleanTarget, ignoreCase = true)
+                                    }
+                                    val storyMatch = socialStories.firstOrNull {
+                                        (cleanTargetUid != null && it.authorId == cleanTargetUid) ||
+                                            it.authorUsername.trim().removePrefix("@").equals(cleanTarget, ignoreCase = true)
+                                    }
+                                    val resolvedDisplayName = matchingProfile?.displayName?.takeIf { it.isNotBlank() }
+                                        ?: postMatch?.authorDisplayName?.takeIf { it.isNotBlank() }
+                                        ?: storyMatch?.authorUsername?.takeIf { it.isNotBlank() }
+                                        ?: cleanTarget
+                                    val resolvedPhotoUrl = matchingProfile?.photoUrl?.takeIf { it.isNotBlank() }
+                                        ?: postMatch?.authorPhotoUrl?.takeIf { it.isNotBlank() }
+                                        ?: storyMatch?.authorPhotoUrl?.takeIf { it.isNotBlank() }
+                                        ?: ""
                                     roomsViewModel.openOrCreateDirectMessage(
-                                        targetUid = targetUid.takeIf { it.isNotBlank() && !it.startsWith("user_") },
+                                        targetUid = cleanTargetUid ?: matchingProfile?.userId,
                                         targetUsername = cleanTarget,
-                                        targetDisplayName = cleanTarget
+                                        targetDisplayName = resolvedDisplayName,
+                                        targetPhotoUrl = resolvedPhotoUrl
                                     )
                                     secondaryRoute = EsosaSecondaryRoute.MESSAGES
                                 },
@@ -995,6 +1032,7 @@ private fun EsosaSocialShell(
                                     activeRoom = activeRoom,
                                     activeMessagesState = activeMessagesState,
                                     userProfile = userProfile,
+                                    publicProfiles = publicProfiles,
                                     stories = roomStories,
                                     typingUsers = roomTypingUsers,
                                     roomTypingMap = roomTypingMap,
@@ -1018,6 +1056,14 @@ private fun EsosaSocialShell(
                                     onClearHighlight = { roomsViewModel.clearHighlightedMessage() },
                                     onCreateRoom = { title, topic, kind ->
                                         roomsViewModel.createRoom(title, topic, kind)
+                                    },
+                                    onStartDirectChat = { targetUid, targetUsername, targetDisplayName, targetPhotoUrl ->
+                                        roomsViewModel.openOrCreateDirectMessage(
+                                            targetUid = targetUid,
+                                            targetUsername = targetUsername,
+                                            targetDisplayName = targetDisplayName,
+                                            targetPhotoUrl = targetPhotoUrl
+                                        )
                                     },
                                     onJoinRoomByCode = { code -> roomsViewModel.joinRoomByCode(code) },
                                     onTogglePinRoom = { roomsViewModel.togglePinRoom(it) },
