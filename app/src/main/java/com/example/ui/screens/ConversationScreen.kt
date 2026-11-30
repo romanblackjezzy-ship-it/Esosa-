@@ -92,9 +92,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.core.UiState
-import com.example.data.media.CameraPhotoHelper
 import com.example.data.media.AudioRecorderHelper
+import com.example.data.media.CameraPhotoHelper
 import com.example.data.media.EsosaImageCache
+import com.example.data.media.rememberChatCameraPermissionState
 import com.example.data.model.CallType
 import com.example.data.model.ChannelComment
 import com.example.data.model.ChatKind
@@ -103,17 +104,21 @@ import com.example.data.model.ChatWallpaper
 import com.example.data.model.RoomMessage
 import com.example.data.model.RoomTypingStatus
 import com.example.ui.components.AutoScrollToBottomEffect
+import com.example.ui.components.CameraCaptureMode
+import com.example.ui.components.ChatCameraCaptureDialog
 import com.example.ui.components.ChatMessagesLoadingSkeleton
 import com.example.ui.components.ConversationBottomComposer
 import com.example.ui.components.ConversationMessageBubble
 import com.example.ui.components.DateSeparatorChip
 import com.example.ui.components.FullScreenPhotoDialog
+import com.example.ui.components.FullScreenVideoDialog
 import com.example.ui.components.ScrollToBottomPill
 import com.example.ui.components.TelegramAvatarCircle
 import com.example.ui.components.TelegramWallpaperBackground
 import com.example.ui.components.TypingIndicatorBanner
 import com.example.ui.components.TypingMiniDots
 import com.example.ui.components.formatChatDateLabel
+import com.example.ui.components.isVideoAttachment
 import com.example.ui.components.messageDayKey
 import com.example.ui.theme.telegramColors
 import kotlinx.coroutines.delay
@@ -151,6 +156,7 @@ fun ConversationScreen(
     onSendStickerOrGif: (String, Boolean, String?) -> Unit = { _, _, _ -> },
     onSendDocumentAttachment: (Uri) -> Unit = {},
     onSendCapturedPhoto: (Uri, String, () -> Unit) -> Unit,
+    onSendCapturedVideo: (Uri, String, () -> Unit) -> Unit = { _, _, cleanup -> cleanup() },
     onReplyMessage: (RoomMessage) -> Unit = {},
     onEditMessage: (RoomMessage) -> Unit = {},
     onCancelComposerMode: () -> Unit = {},
@@ -186,13 +192,23 @@ fun ConversationScreen(
     var actionSheetMessage by remember { mutableStateOf<RoomMessage?>(null) }
     var forwardingMessage by remember { mutableStateOf<RoomMessage?>(null) }
     var commentsPost by remember { mutableStateOf<RoomMessage?>(null) }
-    var showCameraDeniedBanner by remember { mutableStateOf(false) }
+    var showCameraCaptureModal by remember(room?.id) { mutableStateOf(false) }
     var activePickerMessageId by remember(room?.id) { mutableStateOf<String?>(null) }
     var fullScreenPhotoMessage by remember { mutableStateOf<RoomMessage?>(null) }
     var pendingCaptureUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCaptureFile by remember { mutableStateOf<File?>(null) }
+    var pendingVideoCaptureUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingVideoCaptureFile by remember { mutableStateOf<File?>(null) }
     val listState = rememberLazyListState()
     val noCameraAppMessage = stringResource(R.string.room_photo_no_camera_app)
+
+    val cameraPermissionState = rememberChatCameraPermissionState(
+        onOpenCameraCapture = {
+            showMediaSection = false
+            showStickerTray = false
+            showCameraCaptureModal = true
+        }
+    )
 
     BackHandler(enabled = activePickerMessageId != null) {
         activePickerMessageId = null
@@ -219,15 +235,7 @@ fun ConversationScreen(
     val latestOnStopTyping by rememberUpdatedState(onStopTyping)
     DisposableEffect(lifecycleOwner, context, room?.id) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                val cameraGranted = ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.CAMERA
-                ) == PackageManager.PERMISSION_GRANTED
-                if (cameraGranted && showCameraDeniedBanner) {
-                    showCameraDeniedBanner = false
-                }
-            } else if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
                 latestOnStopTyping(latestRoom)
             }
         }
@@ -260,6 +268,26 @@ fun ConversationScreen(
         }
     }
 
+    val captureVideoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CaptureVideo()
+    ) { success ->
+        val capturedUri = pendingVideoCaptureUri
+        val capturedFile = pendingVideoCaptureFile
+        pendingVideoCaptureUri = null
+        pendingVideoCaptureFile = null
+        if (success && capturedUri != null) {
+            val caption = draft.trim()
+            if (caption.isNotEmpty()) {
+                draft = ""
+                onDraftChanged(room, "")
+            }
+            activePickerMessageId = null
+            onSendCapturedVideo(capturedUri, caption) { capturedFile?.delete() }
+        } else {
+            capturedFile?.delete()
+        }
+    }
+
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -270,7 +298,11 @@ fun ConversationScreen(
                 onDraftChanged(room, "")
             }
             showMediaSection = false
-            onSendCapturedPhoto(uri, caption) {}
+            if (CameraPhotoHelper.isVideoUri(context, uri)) {
+                onSendCapturedVideo(uri, caption) {}
+            } else {
+                onSendCapturedPhoto(uri, caption) {}
+            }
         }
     }
 
@@ -283,48 +315,47 @@ fun ConversationScreen(
         }
     }
 
-    val launchCameraCapture = {
-        try {
-            val (uri, file) = CameraPhotoHelper.createTempPhotoTarget(context)
-            pendingCaptureUri = uri
-            pendingCaptureFile = file
-            showMediaSection = false
-            takePictureLauncher.launch(uri)
-        } catch (_: ActivityNotFoundException) {
-            pendingCaptureUri = null
-            pendingCaptureFile?.delete()
-            pendingCaptureFile = null
-            onReportError(noCameraAppMessage)
-        } catch (e: Exception) {
-            pendingCaptureUri = null
-            pendingCaptureFile?.delete()
-            pendingCaptureFile = null
-            onReportError(e.localizedMessage ?: noCameraAppMessage)
-        }
-    }
-
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            showCameraDeniedBanner = false
-            launchCameraCapture()
+    val launchSystemCameraFallback: (CameraCaptureMode) -> Unit = { mode ->
+        showCameraCaptureModal = false
+        if (mode == CameraCaptureMode.VIDEO) {
+            try {
+                val (uri, file) = CameraPhotoHelper.createTempVideoTarget(context)
+                pendingVideoCaptureUri = uri
+                pendingVideoCaptureFile = file
+                captureVideoLauncher.launch(uri)
+            } catch (_: ActivityNotFoundException) {
+                pendingVideoCaptureUri = null
+                pendingVideoCaptureFile?.delete()
+                pendingVideoCaptureFile = null
+                onReportError(noCameraAppMessage)
+            } catch (e: Exception) {
+                pendingVideoCaptureUri = null
+                pendingVideoCaptureFile?.delete()
+                pendingVideoCaptureFile = null
+                onReportError(e.localizedMessage ?: noCameraAppMessage)
+            }
         } else {
-            showCameraDeniedBanner = true
+            try {
+                val (uri, file) = CameraPhotoHelper.createTempPhotoTarget(context)
+                pendingCaptureUri = uri
+                pendingCaptureFile = file
+                takePictureLauncher.launch(uri)
+            } catch (_: ActivityNotFoundException) {
+                pendingCaptureUri = null
+                pendingCaptureFile?.delete()
+                pendingCaptureFile = null
+                onReportError(noCameraAppMessage)
+            } catch (e: Exception) {
+                pendingCaptureUri = null
+                pendingCaptureFile?.delete()
+                pendingCaptureFile = null
+                onReportError(e.localizedMessage ?: noCameraAppMessage)
+            }
         }
     }
 
     val requestOrLaunchCamera = {
-        val granted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            showCameraDeniedBanner = false
-            launchCameraCapture()
-        } else {
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
+        cameraPermissionState.requestCameraAndAudioOrLaunch()
     }
 
     val startVoiceRecordingInternal = {
@@ -380,7 +411,7 @@ fun ConversationScreen(
         val candidates = buildList<Pair<String?, String?>> {
             for (msg in messagesList.asReversed()) {
                 val url = msg.imageUrl
-                if (!url.isNullOrBlank()) {
+                if (!url.isNullOrBlank() && !msg.isVideoAttachment()) {
                     add(url to msg.storagePath)
                 }
             }
@@ -1013,7 +1044,7 @@ fun ConversationScreen(
                         recordingSeconds = recordingSeconds,
                         showMediaSection = showMediaSection,
                         showStickerTray = showStickerTray,
-                        showCameraDeniedBanner = showCameraDeniedBanner,
+                        showCameraDeniedBanner = cameraPermissionState.showCameraDeniedBanner,
                         photoUploadProgress = photoUploadProgress,
                         photoUploadPreviewUri = photoUploadPreviewUri,
                         replyingToMessage = replyingToMessage,
@@ -1038,7 +1069,7 @@ fun ConversationScreen(
                         },
                         onPickGalleryPhoto = {
                             photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                             )
                         },
                         onLaunchCamera = requestOrLaunchCamera,
@@ -1049,14 +1080,8 @@ fun ConversationScreen(
                             showMediaSection = false
                             showScheduleDialog = true
                         },
-                        onOpenAppSettings = {
-                            val settingsIntent = Intent(
-                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.fromParts("package", context.packageName, null)
-                            )
-                            context.startActivity(settingsIntent)
-                        },
-                        onDismissCameraBanner = { showCameraDeniedBanner = false },
+                        onOpenAppSettings = { cameraPermissionState.openAppSettings() },
+                        onDismissCameraBanner = { cameraPermissionState.dismissCameraDeniedBanner() },
                         onCancelComposerMode = {
                             if (editingMessage != null) {
                                 draft = ""
@@ -1088,14 +1113,56 @@ fun ConversationScreen(
         }
     }
 
+    if (showCameraCaptureModal) {
+        ChatCameraCaptureDialog(
+            initialDraftCaption = draft,
+            hasAudioPermission = cameraPermissionState.hasAudioPermission,
+            isAudioPermanentlyDenied = cameraPermissionState.isAudioPermanentlyDenied,
+            onRequestAudioPermission = { cameraPermissionState.requestMicrophoneForVideo() },
+            onOpenAppSettings = { cameraPermissionState.openAppSettings() },
+            onOpenGallery = {
+                showCameraCaptureModal = false
+                photoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                )
+            },
+            onFallbackSystemCamera = launchSystemCameraFallback,
+            onSendCapturedPhoto = { uri, captionText, cleanup ->
+                if (captionText.isNotEmpty() || draft.isNotEmpty()) {
+                    draft = ""
+                    onDraftChanged(room, "")
+                }
+                activePickerMessageId = null
+                onSendCapturedPhoto(uri, captionText, cleanup)
+            },
+            onSendCapturedVideo = { uri, captionText, cleanup ->
+                if (captionText.isNotEmpty() || draft.isNotEmpty()) {
+                    draft = ""
+                    onDraftChanged(room, "")
+                }
+                activePickerMessageId = null
+                onSendCapturedVideo(uri, captionText, cleanup)
+            },
+            onDismiss = { showCameraCaptureModal = false }
+        )
+    }
+
     val previewMessage = fullScreenPhotoMessage
     val previewImageUrl = previewMessage?.imageUrl
     if (previewMessage != null && !previewImageUrl.isNullOrBlank()) {
-        FullScreenPhotoDialog(
-            message = previewMessage,
-            imageUrl = previewImageUrl,
-            onDismiss = { fullScreenPhotoMessage = null }
-        )
+        if (previewMessage.isVideoAttachment()) {
+            FullScreenVideoDialog(
+                message = previewMessage,
+                videoUrl = previewImageUrl,
+                onDismiss = { fullScreenPhotoMessage = null }
+            )
+        } else {
+            FullScreenPhotoDialog(
+                message = previewMessage,
+                imageUrl = previewImageUrl,
+                onDismiss = { fullScreenPhotoMessage = null }
+            )
+        }
     }
 
     val selectedActionMsg = actionSheetMessage

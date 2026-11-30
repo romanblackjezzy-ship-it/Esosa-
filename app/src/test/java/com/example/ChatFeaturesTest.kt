@@ -647,4 +647,131 @@ class ChatFeaturesTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("message_requests_sheet").assertIsDisplayed()
     }
+
+    @Test
+    fun `room displays inline video card and opens full-screen video player dialog`() {
+        val nowMillis = System.currentTimeMillis()
+        val room = ChatRoom(
+            id = "room_video",
+            title = "Studio Clips",
+            chatKind = ChatKind.GROUP,
+            roomCode = "VID123",
+            memberCount = 2
+        )
+        val videoMessage = RoomMessage(
+            id = "vid_cam_1",
+            roomId = "room_video",
+            senderId = "local_me",
+            senderName = "Esosa User",
+            text = "Behind the scenes clip",
+            imageUrl = "file:///data/user/0/com.example/files/chat_photos/vid_cam_1.mp4",
+            storagePath = "/data/user/0/com.example/files/chat_photos/vid_cam_1.mp4",
+            messageType = "document",
+            attachmentName = "video_1.mp4",
+            attachmentSizeLabel = "Video • 2.4 MB",
+            createdAtMillis = nowMillis
+        )
+
+        composeTestRule.setContent {
+            EsosaTheme {
+                MessagesScreen(
+                    currentUserId = "local_me",
+                    roomsState = UiState.Success(listOf(room)),
+                    selectedRoomId = room.id,
+                    activeRoom = room,
+                    activeMessagesState = UiState.Success(listOf(videoMessage)),
+                    actionError = null,
+                    isBusy = false,
+                    onOpenRoom = {},
+                    onCreateRoom = { _, _, _ -> },
+                    onSendMessage = { _, _ -> },
+                    onDeleteMessage = { _, _ -> },
+                    onDeleteRoom = {},
+                    onClearError = {}
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("room_message_video_vid_cam_1", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Behind the scenes clip", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("room_message_image_vid_cam_1").assertDoesNotExist()
+
+        composeTestRule.onNodeWithTag("room_message_video_vid_cam_1", useUnmergedTree = true).performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("full_screen_video_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("close_full_screen_video_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("full_screen_video_dialog").assertDoesNotExist()
+    }
+
+    @Test
+    fun `camera button requests CAMERA and RECORD_AUDIO permissions before opening capture`() {
+        val room = ChatRoom(
+            id = "room_cam_perm",
+            title = "Camera Test",
+            chatKind = ChatKind.GROUP,
+            roomCode = "CAM101",
+            memberCount = 2
+        )
+        var requestedPermissions: List<String> = emptyList()
+        val appContext = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+
+        composeTestRule.setContent {
+            EsosaTheme {
+                val permState = remember {
+                    com.example.data.media.ChatCameraPermissionState(
+                        context = appContext,
+                        initialCameraGranted = false,
+                        initialAudioGranted = false,
+                        onLaunchCaptureFlow = {},
+                        onRequestMultiPermissions = { perms -> requestedPermissions = perms.toList() },
+                        onRequestAudioPermission = {}
+                    )
+                }
+                com.example.ui.components.ConversationBottomComposer(
+                    room = room,
+                    draft = "",
+                    onDraftChange = {},
+                    isSendingMessage = false,
+                    isRecordingVoice = false,
+                    recordingSeconds = 0,
+                    showMediaSection = false,
+                    showStickerTray = false,
+                    showCameraDeniedBanner = permState.showCameraDeniedBanner,
+                    photoUploadProgress = null,
+                    photoUploadPreviewUri = null,
+                    replyingToMessage = null,
+                    editingMessage = null,
+                    maxContentWidth = androidx.compose.ui.unit.Dp(600f),
+                    applyNavigationBarInsets = false,
+                    onToggleMediaSection = {},
+                    onToggleStickerTray = {},
+                    onSelectSticker = {},
+                    onSelectGif = { _, _ -> },
+                    onPickGalleryPhoto = {},
+                    onLaunchCamera = { permState.requestCameraAndAudioOrLaunch() },
+                    onPickDocument = {},
+                    onOpenScheduleDialog = {},
+                    onOpenAppSettings = {},
+                    onDismissCameraBanner = { permState.dismissCameraDeniedBanner() },
+                    onCancelComposerMode = {},
+                    onStartVoiceRecording = {},
+                    onCancelVoiceRecording = {},
+                    onSendVoiceNote = {},
+                    onSendMessage = {}
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("room_camera_button").performClick()
+        assertEquals(
+            listOf(
+                android.Manifest.permission.CAMERA,
+                android.Manifest.permission.RECORD_AUDIO
+            ),
+            requestedPermissions
+        )
+    }
 }

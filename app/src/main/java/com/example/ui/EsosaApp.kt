@@ -1053,6 +1053,14 @@ private fun EsosaSocialShell(
                                             onCleanup = cleanup
                                         )
                                     },
+                                    onSendCapturedVideo = { room, uri, caption, cleanup ->
+                                        roomsViewModel.sendVideoMessage(
+                                            room = room,
+                                            videoUri = uri,
+                                            caption = caption,
+                                            onCleanup = cleanup
+                                        )
+                                    },
                                     onReplyMessage = { roomsViewModel.startReply(it) },
                                     onEditMessage = { roomsViewModel.startEdit(it) },
                                     onCancelComposerMode = { roomsViewModel.cancelComposerMode() },

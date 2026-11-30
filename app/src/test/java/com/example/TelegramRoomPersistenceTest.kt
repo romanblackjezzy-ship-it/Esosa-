@@ -151,9 +151,9 @@ class TelegramRoomPersistenceTest {
         repository.pinMessageInRoom(createdId, editedMsg).getOrThrow()
         assertEquals(editedMsg.id, repository.observeRoom(createdId).first()!!.pinnedMessageId)
 
-        repository.forwardMessageToRoom(editedMsg, savedRoom).getOrThrow()
-        val savedMessages = repository.observeMessages(savedRoom.id).first()
-        assertTrue(savedMessages.any { it.text == "Checklist is ready for v2.0" && it.forwardedFromName != null })
+        repository.forwardMessageToRoom(editedMsg, directRoom).getOrThrow()
+        val forwardedMessages = repository.observeMessages(directRoom.id).first()
+        assertTrue(forwardedMessages.any { it.text == "Checklist is ready for v2.0" && it.forwardedFromName != null })
 
         repository.sendVoiceNote(updatedGroup, 24).getOrThrow()
         assertTrue(repository.observeMessages(createdId).first().any { it.messageType == "voice" && it.voiceDurationSec == 24 })

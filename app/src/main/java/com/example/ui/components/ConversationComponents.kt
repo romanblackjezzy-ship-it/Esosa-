@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -11,6 +13,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -28,8 +31,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -40,6 +45,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Comment
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Close
@@ -47,10 +54,13 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material3.Button
@@ -67,8 +77,10 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,6 +89,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -99,6 +112,7 @@ import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.media.EsosaImageCache
+import com.example.data.media.rememberPlayableMediaUri
 import com.example.data.model.ChatKind
 import com.example.data.model.ChatRoom
 import com.example.data.model.RoomMessage
@@ -106,6 +120,8 @@ import com.example.ui.screens.DocumentAttachmentBubbleContent
 import com.example.ui.screens.StickerAndGifTray
 import com.example.ui.screens.VoiceNoteBubbleContent
 import com.example.ui.theme.telegramColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -317,14 +333,34 @@ fun ConversationMessageBubble(
                         }
                     }
 
-                    val photoUrl = message.imageUrl
-                    if (!photoUrl.isNullOrBlank()) {
+                    val mediaUrl = message.imageUrl
+                    val isVideoMedia = message.isVideoAttachment()
+                    if (!mediaUrl.isNullOrBlank() && isVideoMedia) {
+                        VideoMessageThumbnailCard(
+                            videoUrl = mediaUrl,
+                            sizeLabel = message.attachmentSizeLabel,
+                            onClick = { onOpenFullScreenPhoto(message) },
+                            onLongClick = {
+                                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onOpenReactionPicker()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("room_message_video_${message.id}")
+                        )
+                        if (message.text.isNotBlank() &&
+                            message.text != "Video" &&
+                            message.text != message.attachmentName
+                        ) {
+                            Spacer(Modifier.height(6.dp))
+                        }
+                    } else if (!mediaUrl.isNullOrBlank()) {
                         val context = LocalContext.current
-                        var retryAttempt by remember(message.id, photoUrl) { mutableIntStateOf(0) }
-                        val photoRequest = remember(photoUrl, message.storagePath, retryAttempt, context) {
+                        var retryAttempt by remember(message.id, mediaUrl) { mutableIntStateOf(0) }
+                        val photoRequest = remember(mediaUrl, message.storagePath, retryAttempt, context) {
                             EsosaImageCache.buildChatImageRequest(
                                 context = context,
-                                imageUrl = photoUrl,
+                                imageUrl = mediaUrl,
                                 storagePath = message.storagePath,
                                 variant = EsosaImageCache.VARIANT_THUMBNAIL,
                                 retryAttempt = retryAttempt
@@ -419,15 +455,29 @@ fun ConversationMessageBubble(
                         if (message.text.isNotBlank()) Spacer(Modifier.height(6.dp))
                     }
 
-                    when (message.messageType) {
-                        "voice" -> {
+                    when {
+                        isVideoMedia -> {
+                            if (message.text.isNotBlank() &&
+                                message.text != "Video" &&
+                                message.text != message.attachmentName
+                            ) {
+                                val annotated = buildHighlightedText(
+                                    text = message.text,
+                                    query = searchHighlight,
+                                    highlightBackground = MaterialTheme.colorScheme.primaryContainer,
+                                    highlightTextColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(text = annotated, style = MaterialTheme.typography.bodyLarge)
+                            }
+                        }
+                        message.messageType == "voice" -> {
                             VoiceNoteBubbleContent(
                                 message = message,
                                 accentColor = MaterialTheme.colorScheme.primary,
                                 textColor = textColor
                             )
                         }
-                        "document" -> {
+                        message.messageType == "document" -> {
                             DocumentAttachmentBubbleContent(
                                 message = message,
                                 accentColor = MaterialTheme.colorScheme.primary,
@@ -438,7 +488,7 @@ fun ConversationMessageBubble(
                                 Text(text = message.text, style = MaterialTheme.typography.bodyMedium)
                             }
                         }
-                        "sticker" -> {
+                        message.messageType == "sticker" -> {
                             Text(
                                 text = message.text,
                                 fontSize = 38.sp,
@@ -1309,6 +1359,278 @@ fun FullScreenPhotoDialog(
                             )
                         }
                         if (message.text.isNotBlank()) {
+                            Text(
+                                text = message.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fun RoomMessage.isVideoAttachment(): Boolean {
+    if (imageUrl.isNullOrBlank()) return false
+    val nameLower = attachmentName.orEmpty().lowercase()
+    val sizeLower = attachmentSizeLabel.orEmpty().lowercase()
+    val urlLower = imageUrl.orEmpty().lowercase()
+    val pathLower = storagePath.orEmpty().lowercase()
+    return messageType == "video" ||
+        sizeLower.startsWith("video") ||
+        nameLower.endsWith(".mp4") ||
+        nameLower.endsWith(".mov") ||
+        nameLower.endsWith(".webm") ||
+        nameLower.endsWith(".mkv") ||
+        urlLower.contains(".mp4") ||
+        urlLower.contains(".mov") ||
+        urlLower.contains(".webm") ||
+        pathLower.endsWith(".mp4") ||
+        pathLower.endsWith(".mov") ||
+        pathLower.endsWith(".webm")
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun VideoMessageThumbnailCard(
+    videoUrl: String,
+    sizeLabel: String?,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val playableUri = rememberPlayableMediaUri(videoUrl)
+    var frameBitmap by remember(playableUri) { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(playableUri) {
+        val uriString = playableUri ?: return@LaunchedEffect
+        frameBitmap = withContext(Dispatchers.IO) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                if (uriString.startsWith("http://", ignoreCase = true) ||
+                    uriString.startsWith("https://", ignoreCase = true)
+                ) {
+                    retriever.setDataSource(uriString, emptyMap())
+                } else {
+                    retriever.setDataSource(context, android.net.Uri.parse(uriString))
+                }
+                retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.frameAtTime
+            } catch (_: Throwable) {
+                null
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .heightIn(min = 160.dp, max = 250.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFF1A1D29), Color(0xFF282E42))
+                )
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+                onLongClickLabel = "React with emoji"
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        val bmp = frameBitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = stringResource(R.string.room_video_message_label),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .size(54.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.58f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.PlayArrow,
+                contentDescription = stringResource(R.string.room_video_message_label),
+                tint = Color.White,
+                modifier = Modifier.size(32.dp)
+            )
+        }
+
+        Surface(
+            color = Color.Black.copy(alpha = 0.62f),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Videocam,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = sizeLabel?.takeIf { it.isNotBlank() }
+                        ?: stringResource(R.string.room_video_message_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun FullScreenVideoDialog(
+    message: RoomMessage,
+    videoUrl: String,
+    onDismiss: () -> Unit
+) {
+    var isPaused by remember { mutableStateOf(false) }
+    var isMuted by remember { mutableStateOf(false) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = Color.Black,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("full_screen_video_dialog")
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                SocialVideoPlayer(
+                    videoUrl = videoUrl,
+                    isMuted = isMuted,
+                    isPaused = isPaused,
+                    centerCrop = false,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable { isPaused = !isPaused }
+                )
+
+                if (isPaused) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.6f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = "Play video",
+                            tint = Color.White,
+                            modifier = Modifier.size(38.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        IconButton(
+                            onClick = { isMuted = !isMuted },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.55f))
+                        ) {
+                            Icon(
+                                imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff
+                                else Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = if (isMuted) "Unmute video" else "Mute video",
+                                tint = Color.White
+                            )
+                        }
+                        IconButton(
+                            onClick = { isPaused = !isPaused },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.55f))
+                        ) {
+                            Icon(
+                                imageVector = if (isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                                contentDescription = if (isPaused) "Play" else "Pause",
+                                tint = Color.White
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .testTag("close_full_screen_video_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.room_photo_preview_close),
+                            tint = Color.White
+                        )
+                    }
+                }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(16.dp)
+                        .fillMaxWidth()
+                        .widthIn(max = 540.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = message.senderName,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = formatMessageTime(message.createdAtMillis),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (message.text.isNotBlank() && message.text != "Video") {
                             Text(
                                 text = message.text,
                                 style = MaterialTheme.typography.bodyMedium,

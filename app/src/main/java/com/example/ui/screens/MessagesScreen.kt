@@ -169,6 +169,7 @@ fun MessagesScreen(
     onSendStickerOrGif: (ChatRoom, String, Boolean, String?) -> Unit = { _, _, _, _ -> },
     onSendDocumentAttachment: (ChatRoom, Uri) -> Unit = { _, _ -> },
     onSendCapturedPhoto: (ChatRoom, Uri, String, () -> Unit) -> Unit = { _, _, _, cleanup -> cleanup() },
+    onSendCapturedVideo: (ChatRoom, Uri, String, () -> Unit) -> Unit = { _, _, _, cleanup -> cleanup() },
     onReplyMessage: (RoomMessage) -> Unit = {},
     onEditMessage: (RoomMessage) -> Unit = {},
     onCancelComposerMode: () -> Unit = {},
@@ -265,6 +266,9 @@ fun MessagesScreen(
                         onSendDocumentAttachment = { uri -> onSendDocumentAttachment(activeRoom, uri) },
                         onSendCapturedPhoto = { uri, caption, cleanup ->
                             onSendCapturedPhoto(activeRoom, uri, caption, cleanup)
+                        },
+                        onSendCapturedVideo = { uri, caption, cleanup ->
+                            onSendCapturedVideo(activeRoom, uri, caption, cleanup)
                         },
                         onReplyMessage = onReplyMessage,
                         onEditMessage = onEditMessage,
@@ -392,6 +396,11 @@ fun MessagesScreen(
                     onSendCapturedPhoto = { uri, caption, cleanup ->
                         val targetRoom = activeRoom
                         if (targetRoom != null) onSendCapturedPhoto(targetRoom, uri, caption, cleanup)
+                        else cleanup()
+                    },
+                    onSendCapturedVideo = { uri, caption, cleanup ->
+                        val targetRoom = activeRoom
+                        if (targetRoom != null) onSendCapturedVideo(targetRoom, uri, caption, cleanup)
                         else cleanup()
                     },
                     onReplyMessage = onReplyMessage,
